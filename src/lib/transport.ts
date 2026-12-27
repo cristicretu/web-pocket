@@ -101,6 +101,12 @@ export function createDualTransport(
     ch.onopen = () => {
       if (dead) return;
       dc = ch;
+      // Direct P2P WebRTC is live -> close relay socket to save bandwidth & server resources
+      if (ws) {
+        const old = ws;
+        ws = null;
+        try { old.close(1000, 'webrtc'); } catch {}
+      }
       set('connected', 'webrtc');
     };
     ch.onclose = () => {
@@ -108,6 +114,7 @@ export function createDualTransport(
         dc = null;
         const wsOpen = ws?.readyState === WebSocket.OPEN;
         set(wsOpen ? 'connected' : 'waiting', wsOpen ? 'signal' : bc ? 'broadcast' : 'none');
+        if (!dead && !wsOpen && !es) connectRelay();
       }
     };
     ch.onmessage = (e) => e.data instanceof ArrayBuffer && decodeFrame(e.data, rx) && deliver('webrtc');

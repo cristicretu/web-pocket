@@ -4,7 +4,7 @@ Turn any iPhone into a 120fps wireless haptic dial, trackpad, or gyroscope contr
 
 Live demo: [web-pocket.cretu.dev](https://web-pocket.cretu.dev)
 
-- **Zero backend** — pairs directly peer-to-peer over WebRTC DataChannel (`ordered: false, maxRetransmits: 0`) via public WebSocket WebRTC trackers, with BroadcastChannel & LAN fallback
+- **Edge + P2P WebRTC** — upgrades automatically to direct peer-to-peer WebRTC DataChannel (`ordered: false, maxRetransmits: 0`), with BroadcastChannel for same-device previews and a 45-line self-hostable Cloudflare Durable Object relay (`relay/`) via `relayUrl`
 - **20-byte binary frames** with 16-bit sequence wrap protection (`~0.1 µs` decode)
 - **iOS Safari haptics** via native `<input type="checkbox" switch>` Taptic trigger, Android `navigator.vibrate()`, and optional Web Audio encoder clicks
 - **Built-in ISO/IEC 18004 QR SVG encoder** (`pocket.getQRSvg()`), `0` runtime dependencies
