@@ -168,6 +168,8 @@ const Playground: React.FC<{ clean: boolean }> = ({ clean }) => {
   const [orbit, setOrbit] = useState({ yaw: 0.45, pitch: 0.28, roll: 0, zoom: 1.0 });
   const [deck, setDeck] = useState({ angle: 0, velocity: 0 });
   const [thrownCards, setThrownCards] = useState<ActiveFlightCard[]>([]);
+  const [peekingCard, setPeekingCard] = useState<ThrownCard | null>(null);
+  const peekRef = useRef<ThrownCard | null>(null);
   const thrownRef = useRef<ActiveFlightCard[]>([]);
   const throwRafRef = useRef<number>(0);
 
@@ -302,29 +304,55 @@ const Playground: React.FC<{ clean: boolean }> = ({ clean }) => {
           roll: 0,
           zoom: 1.0,
         });
-      } else if (cur === 'throw' && ev.active) {
-        const cardIdx = Math.round(ev.x * THROW_DECK.length) % THROW_DECK.length;
-        const spec = THROW_DECK[cardIdx];
-        const rawVx = Math.min(-1.18, ev.vx < -0.1 ? ev.vx : -1.65);
-        const rawVy = ev.vy;
-        const speed = Math.hypot(rawVx, rawVy);
-        if (audioRef.current) playTactileClick('lock', 0.92 + Math.min(0.36, speed * 0.1));
-        const next = thrownRef.current.length >= 8 ? thrownRef.current.slice(1) : [...thrownRef.current];
-        next.push({
-          id: Date.now() + next.length,
-          kind: spec.kind,
-          x: 1.12,
-          y: Math.max(0.26, Math.min(0.74, ev.y)),
-          vx: rawVx,
-          vy: rawVy * 0.72,
-          rot: rawVy * 7 - 6,
-          vRot: rawVy * 38 + (rawVx + 1.4) * 14,
-          scale: 1.06 + Math.min(0.08, speed * 0.022),
-          opacity: 1,
-        });
-        thrownRef.current = next;
-        setThrownCards([...next]);
-        startThrowLoop();
+      } else if (cur === 'throw') {
+        if (!ev.active) {
+          // User pulled the peeking card back onto the iPhone
+          peekRef.current = null;
+          setPeekingCard(null);
+        } else if (ev.vx > 0) {
+          // LIVE CROSS-SCREEN PEEK while holding finger on iPhone!
+          const cardIdx = Math.round(ev.x * THROW_DECK.length) % THROW_DECK.length;
+          const spec = THROW_DECK[cardIdx];
+          const peekCard: ThrownCard = {
+            id: -1,
+            kind: spec.kind,
+            x: 1.15 - ev.vx * 0.36,
+            y: Math.max(0.22, Math.min(0.78, ev.y)),
+            rot: ev.vy,
+            scale: 1.05,
+            opacity: 1,
+          };
+          peekRef.current = peekCard;
+          setPeekingCard(peekCard);
+        } else {
+          // RELEASE / BALLISTIC HANDOFF — continue smoothly from exact peek position if already peeking!
+          const cardIdx = Math.round(ev.x * THROW_DECK.length) % THROW_DECK.length;
+          const spec = THROW_DECK[cardIdx];
+          const prevPeek = peekRef.current;
+          peekRef.current = null;
+          setPeekingCard(null);
+
+          const rawVx = Math.min(-1.18, ev.vx < -0.1 ? ev.vx : -1.65);
+          const rawVy = ev.vy;
+          const speed = Math.hypot(rawVx, rawVy);
+          if (audioRef.current) playTactileClick('lock', 0.92 + Math.min(0.36, speed * 0.1));
+          const next = thrownRef.current.length >= 8 ? thrownRef.current.slice(1) : [...thrownRef.current];
+          next.push({
+            id: Date.now() + next.length,
+            kind: spec.kind,
+            x: prevPeek ? prevPeek.x : 1.12,
+            y: prevPeek ? prevPeek.y : Math.max(0.26, Math.min(0.74, ev.y)),
+            vx: rawVx,
+            vy: rawVy * 0.72,
+            rot: prevPeek ? prevPeek.rot : rawVy * 7 - 6,
+            vRot: rawVy * 38 + (rawVx + 1.4) * 14,
+            scale: prevPeek ? prevPeek.scale : 1.06 + Math.min(0.08, speed * 0.022),
+            opacity: 1,
+          });
+          thrownRef.current = next;
+          setThrownCards([...next]);
+          startThrowLoop();
+        }
       }
     });
 
@@ -543,7 +571,7 @@ controller.sendTurn(ev)`;
             {demo === 'turntable' && (
               <TurntableDemo angle={deck.angle} velocity={deck.velocity} />
             )}
-            {demo === 'throw' && <ThrowDemo cards={thrownCards} />}
+            {demo === 'throw' && <ThrowDemo cards={thrownCards} peekingCard={peekingCard} />}
           </section>
 
           <aside className="phone-col" aria-label="iPhone controller">

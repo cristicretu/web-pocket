@@ -12,6 +12,7 @@ export interface ThrownCard {
 
 export interface ThrowDemoProps {
   cards: ThrownCard[];
+  peekingCard?: ThrownCard | null;
   fullBleed?: boolean;
 }
 
@@ -53,12 +54,12 @@ export const CardFace: React.FC<{ kind: ThrownCard['kind']; compact?: boolean }>
   );
 };
 
-export const ThrowDemo: React.FC<ThrowDemoProps> = ({ cards, fullBleed = false }) => {
+export const ThrowDemo: React.FC<ThrowDemoProps> = ({ cards, peekingCard = null, fullBleed = false }) => {
   return (
     <div className="throw-stage" data-demo="throw" data-fullbleed={fullBleed}>
       {/* Subtle architectural drop-zone hairlines on pure white desk */}
       <div className="throw-surface">
-        {cards.length === 0 && (
+        {cards.length === 0 && !peekingCard && (
           <div className="throw-empty">
             <svg width="26" height="26" viewBox="0 0 26 26" fill="none">
               <path d="M18 13H6m0 0l4.5-4.5M6 13l4.5 4.5" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
@@ -81,6 +82,21 @@ export const ThrowDemo: React.FC<ThrowDemoProps> = ({ cards, fullBleed = false }
             <CardFace kind={card.kind} />
           </div>
         ))}
+
+        {peekingCard && (
+          <div
+            className="desktop-thrown-card desktop-peeking-card"
+            style={{
+              left: `${(peekingCard.x * 100).toFixed(2)}%`,
+              top: `${(peekingCard.y * 100).toFixed(2)}%`,
+              opacity: peekingCard.opacity,
+              transform: `translate(-50%, -50%) rotate(${peekingCard.rot.toFixed(2)}deg) scale(${peekingCard.scale.toFixed(3)})`,
+              zIndex: 99,
+            }}
+          >
+            <CardFace kind={peekingCard.kind} />
+          </div>
+        )}
       </div>
     </div>
   );

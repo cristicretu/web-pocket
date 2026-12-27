@@ -87,6 +87,7 @@ export const PhoneController: React.FC<PhoneControllerProps> = ({
   const [exitingCards, setExitingCards] = useState<ExitingPhoneCard[]>([]);
   const exitingRef = useRef<ExitingPhoneCard[]>([]);
   const exitRafRef = useRef<number>(0);
+  const throwCardMetaRef = useRef({ margin: 28, cardW: 204, peeking: false });
 
   const ctrlRef = useRef<PocketController | null>(null);
   const dialRef = useRef<HTMLDivElement | null>(null);
@@ -529,7 +530,12 @@ export const PhoneController: React.FC<PhoneControllerProps> = ({
     if (activePointer.current !== null) return;
     setThrowSnapping(false);
     activePointer.current = e.pointerId;
-    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    const el = e.currentTarget as HTMLElement;
+    el.setPointerCapture(e.pointerId);
+    const rect = el.getBoundingClientRect();
+    const containerW = standalone ? window.innerWidth : (el.closest('.iphone-screen')?.getBoundingClientRect().width ?? 268);
+    const margin = Math.max(8, (containerW - rect.width) / 2 - 12);
+    throwCardMetaRef.current = { margin, cardW: Math.max(120, rect.width), peeking: false };
     const now = performance.now();
     startPt.current = { x: e.clientX, y: e.clientY };
     lastPt.current = { x: e.clientX, y: e.clientY };
@@ -542,12 +548,37 @@ export const PhoneController: React.FC<PhoneControllerProps> = ({
     const now = performance.now();
     const dx = e.clientX - startPt.current.x;
     const dy = e.clientY - startPt.current.y;
+    const rot = dx * 0.085;
     const hist = throwHist.current;
     hist.push({ x: e.clientX, y: e.clientY, t: now });
     while (hist.length > 2 && now - hist[0].t > 90) hist.shift();
     lastPt.current = { x: e.clientX, y: e.clientY };
     lastTime.current = now;
-    setLocalThrow((prev) => ({ ...prev, dragX: dx, dragY: dy, rot: dx * 0.085 }));
+    setLocalThrow((prev) => ({ ...prev, dragX: dx, dragY: dy, rot }));
+
+    // Live cross-screen peek! The instant the card crosses the iPhone's left edge, mirror it live on desktop!
+    const meta = throwCardMetaRef.current;
+    const overshoot = (-dx - meta.margin) / meta.cardW;
+    if (overshoot > 0) {
+      meta.peeking = true;
+      const cardIdx = localThrow.topIndex % THROW_DECK.length;
+      const yNorm = Math.max(0.18, Math.min(0.82, 0.5 + dy / 360));
+      ctrlRef.current?.sendScrub({
+        x: cardIdx / THROW_DECK.length,
+        y: yNorm,
+        dx: 0,
+        dy: 0,
+        vx: Math.min(1.8, overshoot), // vx > 0 encodes LIVE PEEK amount (real flicks use vx < -0.5)
+        vy: rot,
+        active: true,
+        timestamp: now,
+      });
+    } else if (meta.peeking) {
+      meta.peeking = false;
+      ctrlRef.current?.sendScrub({
+        x: 0, y: 0.5, dx: 0, dy: 0, vx: 0, vy: 0, active: false, timestamp: now,
+      });
+    }
   };
 
   const onThrowUp = (e: React.PointerEvent) => {
@@ -563,8 +594,11 @@ export const PhoneController: React.FC<PhoneControllerProps> = ({
     const vx = (last.x - first.x) / dt;
     const vy = (last.y - first.y) / dt;
     const speed = Math.hypot(vx, vy);
+    const meta = throwCardMetaRef.current;
+    const wasPeeking = meta.peeking;
+    meta.peeking = false;
 
-    if (dx < -42 || dy < -54 || vx < -240 || vy < -300) {
+    if (dx < -42 || dy < -54 || vx < -240 || vy < -300 || wasPeeking) {
       const cardIdx = localThrow.topIndex % THROW_DECK.length;
       const spec = THROW_DECK[cardIdx];
       const launchSpeed = Math.max(Math.abs(vx), speed * 0.82, 280);
@@ -576,7 +610,7 @@ export const PhoneController: React.FC<PhoneControllerProps> = ({
       // Keep the card flying at real physical velocity seamlessly off the left iPhone bezel!
       const exitVx = Math.min(-980, vx < -300 ? vx * 1.15 : -launchSpeed * 1.15);
       const exitVy = Math.max(-1400, Math.min(1400, vy * 0.9));
-      const alreadyAtBezel = dx <= -115 || dy <= -200;
+      const alreadyAtBezel = wasPeeking || dx <= -115 || dy <= -200;
 
       if (alreadyAtBezel) {
         ctrlRef.current?.sendScrub({
@@ -613,6 +647,11 @@ export const PhoneController: React.FC<PhoneControllerProps> = ({
       setThrowSnapping(true);
       setLocalThrow({ topIndex: (cardIdx + 1) % THROW_DECK.length, dragX: 0, dragY: 0, rot: 0 });
     } else {
+      if (wasPeeking) {
+        ctrlRef.current?.sendScrub({
+          x: 0, y: 0.5, dx: 0, dy: 0, vx: 0, vy: 0, active: false, timestamp: now,
+        });
+      }
       setThrowSnapping(true);
       setLocalThrow((prev) => ({ ...prev, dragX: 0, dragY: 0, rot: 0 }));
     }
