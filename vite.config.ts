@@ -3,8 +3,6 @@ import react from '@vitejs/plugin-react';
 import os from 'node:os';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 
-import { cloudflare } from "@cloudflare/vite-plugin";
-
 function getLanIp(): string {
   const nets = os.networkInterfaces();
   const candidates: Array<{ score: number; ip: string }> = [];
@@ -141,7 +139,7 @@ function pocketSignalPlugin(): Plugin {
 }
 
 export default defineConfig({
-  plugins: [react(), pocketSignalPlugin(), cloudflare()],
+  plugins: [react(), pocketSignalPlugin()],
   server: {
     port: 5210,
     host: true,
