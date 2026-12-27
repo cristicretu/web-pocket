@@ -234,7 +234,7 @@ try {
   });
   const { nowEpoch, nowPerf } = JSON.parse(syncEval.result.value);
 
-  const totalWaitMs = Math.round(12100 * SLOW);
+  const totalWaitMs = Math.round(14350 * SLOW);
   let waited = 0;
   while (waited < totalWaitMs) {
     const chunk = Math.min(3500, totalWaitMs - waited);

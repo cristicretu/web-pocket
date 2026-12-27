@@ -18,7 +18,7 @@ export const PairModal: React.FC<PairModalProps> = ({
   transport,
   onClose,
 }) => {
-  const [copied, setCopied] = useState(false);
+  const [copied, setCopied] = useState<'url' | 'npm' | null>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -31,38 +31,50 @@ export const PairModal: React.FC<PairModalProps> = ({
 
   if (!open) return null;
 
-  const isRemotePaired = connState === 'connected' && (transport === 'webrtc' || transport === 'signal');
+  const isRemotePaired =
+    connState === 'connected' && (transport === 'webrtc' || transport === 'signal');
 
-  const copyUrl = () => {
-    navigator.clipboard?.writeText(url).catch(() => {});
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1600);
+  const copy = (text: string, which: 'url' | 'npm') => {
+    navigator.clipboard?.writeText(text).catch(() => {});
+    setCopied(which);
+    setTimeout(() => setCopied(null), 1500);
   };
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal-card" onClick={(e) => e.stopPropagation()} role="dialog" aria-label="Pair iPhone">
+      <div
+        className="modal-card"
+        onClick={(e) => e.stopPropagation()}
+        role="dialog"
+        aria-label="Pair iPhone"
+      >
         <div className="modal-head">
-          <span className="modal-title">Pair your iPhone</span>
+          <span className="modal-title">{isRemotePaired ? 'iPhone paired' : 'Pair iPhone'}</span>
           <button type="button" className="icon-btn" onClick={onClose} aria-label="Close">
             <svg width="14" height="14" viewBox="0 0 14 14" fill="none">
-              <path d="M3 3l8 8M11 3l-8 8" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+              <path
+                d="M3 3l8 8M11 3l-8 8"
+                stroke="currentColor"
+                strokeWidth="1.5"
+                strokeLinecap="round"
+              />
             </svg>
           </button>
         </div>
 
         <div className="modal-qr" dangerouslySetInnerHTML={{ __html: qrSvg }} />
 
-        <p className="modal-note">
-          {isRemotePaired
-            ? `iPhone connected via ${transport === 'webrtc' ? 'WebRTC P2P' : 'local Wi-Fi'}. Turn the dial on your phone.`
-            : 'Point your iPhone camera at this code on the same Wi-Fi network. Opens directly in Safari.'}
-        </p>
+        <div className="modal-url" onClick={() => copy(url, 'url')} title="Click to copy link">
+          {copied === 'url' ? 'Link copied' : url}
+        </div>
 
-        <div className="modal-url">{url}</div>
-
-        <button type="button" className="install-btn" onClick={copyUrl} style={{ width: '100%', justifyContent: 'center', height: 34 }}>
-          {copied ? 'Link copied' : 'Copy pairing link'}
+        <button
+          type="button"
+          className="install-btn"
+          onClick={() => copy('npm i web-pocket', 'npm')}
+          style={{ width: '100%', justifyContent: 'center', height: 34 }}
+        >
+          {copied === 'npm' ? 'Copied' : 'npm i web-pocket'}
         </button>
       </div>
     </div>

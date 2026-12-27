@@ -1,18 +1,24 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   createPocketController,
+  playTactileClick,
   wrapAngleDelta,
   type PocketController,
-  type PocketMode,
 } from '../lib';
+import { TOTAL_SLIDES } from './demos/KeynoteDemo';
+
+export type DemoKind = 'keynote' | 'orbit' | 'turntable' | 'optics';
 
 export interface PhoneControllerProps {
   room: string;
-  initialMode?: PocketMode;
+  demo: DemoKind;
+  slideIndex?: number;
+  orbitAngles?: { yaw: number; pitch: number };
   standalone?: boolean;
   audio?: boolean;
   pairingStage?: 'hidden' | 'scanning' | 'locked';
   pairingQrSvg?: string;
+  onDemoChange?: (demo: DemoKind) => void;
   onControllerReady?: (ctrl: PocketController) => void;
   demoFinger?: { x: number; y: number; visible: boolean; pressed: boolean } | null;
 }
@@ -21,27 +27,29 @@ const DETENTS = 24;
 
 export const PhoneController: React.FC<PhoneControllerProps> = ({
   room,
-  initialMode = 'dial',
+  demo,
+  slideIndex = 0,
+  orbitAngles,
   standalone = false,
   audio = false,
   pairingStage = 'hidden',
   pairingQrSvg,
+  onDemoChange,
   onControllerReady,
   demoFinger,
 }) => {
-  const [mode, setMode] = useState<PocketMode>(initialMode);
   const [dialAngle, setDialAngle] = useState(0);
   const [dialDetent, setDialDetent] = useState(0);
   const [dialDragging, setDialDragging] = useState(false);
-
-  const [scrubPos, setScrubPos] = useState({ x: 0.5, y: 0.5 });
-  const [tiltPos, setTiltPos] = useState({ pitch: 0, roll: 0 });
-  const [gyroReady, setGyroReady] = useState(false);
+  const [scrubPos, setScrubPos] = useState({ x: 0.5, y: 0.5, active: false });
+  const [localOrbit, setLocalOrbit] = useState({ yaw: 0.4, pitch: 0.3 });
+  const [localSlide, setLocalSlide] = useState(slideIndex);
 
   const ctrlRef = useRef<PocketController | null>(null);
   const dialRef = useRef<HTMLDivElement | null>(null);
-  const scrubRef = useRef<HTMLDivElement | null>(null);
-  const tiltRef = useRef<HTMLDivElement | null>(null);
+  const padRef = useRef<HTMLDivElement | null>(null);
+  const orbRef = useRef<HTMLDivElement | null>(null);
+  const orbCanvasRef = useRef<HTMLCanvasElement | null>(null);
 
   const activePointer = useRef<number | null>(null);
   const lastAngle = useRef(0);
@@ -49,10 +57,13 @@ export const PhoneController: React.FC<PhoneControllerProps> = ({
   const lastPt = useRef({ x: 0, y: 0 });
   const inertiaRaf = useRef<number>(0);
 
+  const displaySlide = standalone ? localSlide : slideIndex;
+  const displayOrbit = orbitAngles ?? localOrbit;
+
   useEffect(() => {
     const ctrl = createPocketController({
       room,
-      mode: initialMode,
+      mode: 'dial',
       detents: DETENTS,
       haptics: true,
       audio,
@@ -61,11 +72,6 @@ export const PhoneController: React.FC<PhoneControllerProps> = ({
     ctrlRef.current = ctrl;
     onControllerReady?.(ctrl);
 
-    const offMode = ctrl.onMode((m) => {
-      setMode(m);
-    });
-
-    // Keep local phone UI synchronized even when driven programmatically (e.g. demo choreography)
     const origSendTurn = ctrl.sendTurn.bind(ctrl);
     ctrl.sendTurn = (ev) => {
       origSendTurn(ev);
@@ -75,62 +81,128 @@ export const PhoneController: React.FC<PhoneControllerProps> = ({
     const origSendScrub = ctrl.sendScrub.bind(ctrl);
     ctrl.sendScrub = (ev) => {
       origSendScrub(ev);
-      setScrubPos({ x: ev.x, y: ev.y });
-    };
-    const origSendTilt = ctrl.sendTilt.bind(ctrl);
-    ctrl.sendTilt = (ev) => {
-      origSendTilt(ev);
-      setTiltPos({ pitch: ev.pitch, roll: ev.roll });
+      setScrubPos({ x: ev.x, y: ev.y, active: ev.active });
     };
 
     return () => {
       cancelAnimationFrame(inertiaRaf.current);
-      offMode();
       ctrl.destroy();
       ctrlRef.current = null;
     };
   }, [room]);
 
-  // Real DeviceOrientationEvent gyroscope on mobile devices
+  // Draw crisp rotating 3D ceramic trackball sphere inside iPhone during 3D Orbit demo
   useEffect(() => {
-    if (mode !== 'tilt' || !standalone) return;
-    let calibrated = false;
-    const onOrient = (e: DeviceOrientationEvent) => {
-      const ctrl = ctrlRef.current;
-      if (!ctrl || e.beta == null || e.gamma == null) return;
-      if (!calibrated) {
-        ctrl.tilt.calibrate(e.beta, e.gamma);
-        calibrated = true;
+    if (demo !== 'orbit') return;
+    const canvas = orbCanvasRef.current;
+    if (!canvas) return;
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const size = 212;
+    canvas.width = size * dpr;
+    canvas.height = size * dpr;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    const cx = (size * dpr) / 2;
+    const cy = (size * dpr) / 2;
+    const r = 104 * dpr;
+
+    // Matte ceramic sphere shading
+    const grad = ctx.createRadialGradient(cx - r * 0.32, cy - r * 0.34, r * 0.08, cx, cy, r);
+    grad.addColorStop(0, '#ffffff');
+    grad.addColorStop(0.55, '#f2f2ee');
+    grad.addColorStop(1, '#e1e1da');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Hairline rim
+    ctx.strokeStyle = 'rgba(17, 17, 16, 0.1)';
+    ctx.lineWidth = 1 * dpr;
+    ctx.stroke();
+
+    // Clip to sphere interior & draw rotating latitude/longitude wireframe arcs
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(cx, cy, r - 1 * dpr, 0, Math.PI * 2);
+    ctx.clip();
+
+    const { yaw, pitch } = displayOrbit;
+    const cyA = Math.cos(yaw), syA = Math.sin(yaw);
+    const cpA = Math.cos(pitch), spA = Math.sin(pitch);
+
+    const project = (x: number, y: number, z: number) => {
+      const x1 = x * cyA + z * syA;
+      const z1 = -x * syA + z * cyA;
+      const y2 = y * cpA - z1 * spA;
+      const z2 = y * spA + z1 * cpA;
+      return { u: cx + x1 * r, v: cy - y2 * r, z: z2 };
+    };
+
+    // Longitude meridians
+    for (let m = 0; m < 6; m++) {
+      const lon = (m / 6) * Math.PI;
+      ctx.beginPath();
+      let started = false;
+      for (let s = 0; s <= 48; s++) {
+        const lat = (s / 48) * Math.PI * 2;
+        const p = project(Math.cos(lat) * Math.cos(lon), Math.sin(lat), Math.cos(lat) * Math.sin(lon));
+        if (p.z > -0.05) {
+          if (!started) { ctx.moveTo(p.u, p.v); started = true; } else ctx.lineTo(p.u, p.v);
+        } else {
+          started = false;
+        }
       }
-      const ev = ctrl.tilt.updateOrientation(e.beta, e.gamma, e.alpha ?? 0, performance.now());
-      ctrl.sendTilt(ev);
-      setGyroReady(true);
-    };
-    window.addEventListener('deviceorientation', onOrient);
-    return () => window.removeEventListener('deviceorientation', onOrient);
-  }, [mode, standalone]);
-
-  const requestIosGyro = async () => {
-    const devOri = DeviceOrientationEvent as unknown as {
-      requestPermission?: () => Promise<'granted' | 'denied'>;
-    };
-    if (typeof devOri?.requestPermission === 'function') {
-      try {
-        const res = await devOri.requestPermission();
-        if (res === 'granted') setGyroReady(true);
-      } catch {}
-    } else {
-      setGyroReady(true);
+      ctx.strokeStyle = m === 0 ? 'rgba(255, 79, 0, 0.42)' : 'rgba(17, 17, 16, 0.09)';
+      ctx.lineWidth = (m === 0 ? 1.5 : 1) * dpr;
+      ctx.stroke();
     }
+
+    // Equator + parallels
+    for (const latDeg of [-40, 0, 40]) {
+      const lat = (latDeg * Math.PI) / 180;
+      ctx.beginPath();
+      let started = false;
+      for (let s = 0; s <= 48; s++) {
+        const lon = (s / 48) * Math.PI * 2;
+        const p = project(Math.cos(lat) * Math.cos(lon), Math.sin(lat), Math.cos(lat) * Math.sin(lon));
+        if (p.z > -0.05) {
+          if (!started) { ctx.moveTo(p.u, p.v); started = true; } else ctx.lineTo(p.u, p.v);
+        } else {
+          started = false;
+        }
+      }
+      ctx.strokeStyle = latDeg === 0 ? 'rgba(17, 17, 16, 0.16)' : 'rgba(17, 17, 16, 0.08)';
+      ctx.lineWidth = 1 * dpr;
+      ctx.stroke();
+    }
+
+    // Front orange pole bead
+    const pole = project(0, 0, 1);
+    if (pole.z > -0.1) {
+      ctx.fillStyle = '#ff4f00';
+      ctx.beginPath();
+      ctx.arc(pole.u, pole.v, 5.5 * dpr, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }, [demo, displayOrbit.yaw, displayOrbit.pitch]);
+
+  // --- KEYNOTE CLICKER ---
+  const stepSlide = (dir: 1 | -1) => {
+    const ctrl = ctrlRef.current;
+    if (!ctrl) return;
+    const ev = ctrl.dial.applyDelta(dir * 15, 16, performance.now());
+    ctrl.sendTurn(ev);
+    if (standalone) {
+      setLocalSlide((s) => (s + dir + TOTAL_SLIDES) % TOTAL_SLIDES);
+    }
+    if (audio) playTactileClick('switch', dir > 0 ? 1.06 : 0.92);
   };
 
-  const switchMode = (next: PocketMode) => {
-    cancelAnimationFrame(inertiaRaf.current);
-    setMode(next);
-    ctrlRef.current?.setMode(next);
-  };
-
-  // --- DIAL GESTURE + INERTIA ---
+  // --- DIAL GESTURE + INERTIA (Turntable) ---
   const startDialInertia = () => {
     cancelAnimationFrame(inertiaRaf.current);
     let prev = performance.now();
@@ -150,9 +222,7 @@ export const PhoneController: React.FC<PhoneControllerProps> = ({
 
   const angleFromEvent = (e: React.PointerEvent) => {
     const rect = dialRef.current!.getBoundingClientRect();
-    const cx = rect.left + rect.width / 2;
-    const cy = rect.top + rect.height / 2;
-    return (Math.atan2(e.clientY - cy, e.clientX - cx) * 180) / Math.PI;
+    return (Math.atan2(e.clientY - (rect.top + rect.height / 2), e.clientX - (rect.left + rect.width / 2)) * 180) / Math.PI;
   };
 
   const onDialDown = (e: React.PointerEvent) => {
@@ -174,8 +244,7 @@ export const PhoneController: React.FC<PhoneControllerProps> = ({
     lastAngle.current = ang;
     lastTime.current = now;
     if (Math.abs(delta) > 0.02) {
-      const ev = ctrlRef.current.dial.applyDelta(delta, dt, now);
-      ctrlRef.current.sendTurn(ev);
+      ctrlRef.current.sendTurn(ctrlRef.current.dial.applyDelta(delta, dt, now));
     }
   };
 
@@ -186,7 +255,7 @@ export const PhoneController: React.FC<PhoneControllerProps> = ({
     startDialInertia();
   };
 
-  // --- SCRUB GESTURE + INERTIA ---
+  // --- 2D TRACKPAD / LASER / 3D ORB GESTURE ---
   const startScrubInertia = () => {
     cancelAnimationFrame(inertiaRaf.current);
     let prev = performance.now();
@@ -198,95 +267,147 @@ export const PhoneController: React.FC<PhoneControllerProps> = ({
       const ev = ctrl.scrub.stepInertia(dt, now);
       if (ev) {
         ctrl.sendScrub(ev);
+        if (demo === 'orbit') {
+          setLocalOrbit({ yaw: (ev.x - 0.5) * 6.2, pitch: (ev.y - 0.5) * 3.2 });
+        }
         inertiaRaf.current = requestAnimationFrame(tick);
       }
     };
     inertiaRaf.current = requestAnimationFrame(tick);
   };
 
-  const onScrubDown = (e: React.PointerEvent) => {
-    if (activePointer.current !== null) return;
+  const onPadDown = (e: React.PointerEvent, targetEl: HTMLDivElement | null, directPos: boolean) => {
+    if (activePointer.current !== null || !ctrlRef.current || !targetEl) return;
     cancelAnimationFrame(inertiaRaf.current);
     activePointer.current = e.pointerId;
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    const rect = targetEl.getBoundingClientRect();
     lastPt.current = { x: e.clientX, y: e.clientY };
     lastTime.current = performance.now();
+
+    if (directPos) {
+      const nx = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+      const ny = Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height));
+      ctrlRef.current.scrub.reset(nx, ny);
+      const ev = ctrlRef.current.scrub.applyDelta(0, 0, 16, performance.now());
+      ctrlRef.current.sendScrub(ev);
+    }
   };
 
-  const onScrubMove = (e: React.PointerEvent) => {
-    if (activePointer.current !== e.pointerId || !ctrlRef.current || !scrubRef.current) return;
-    const rect = scrubRef.current.getBoundingClientRect();
+  const onPadMove = (e: React.PointerEvent, targetEl: HTMLDivElement | null, directPos: boolean) => {
+    if (activePointer.current !== e.pointerId || !ctrlRef.current || !targetEl) return;
+    const rect = targetEl.getBoundingClientRect();
     const now = performance.now();
-    const dx = (e.clientX - lastPt.current.x) / rect.width;
-    const dy = (e.clientY - lastPt.current.y) / rect.height;
     const dt = Math.max(4, now - lastTime.current);
-    lastPt.current = { x: e.clientX, y: e.clientY };
-    lastTime.current = now;
-    const ev = ctrlRef.current.scrub.applyDelta(dx, dy, dt, now);
-    ctrlRef.current.sendScrub(ev);
+
+    if (directPos) {
+      const nx = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+      const ny = Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height));
+      const dx = nx - ctrlRef.current.scrub.x;
+      const dy = ny - ctrlRef.current.scrub.y;
+      lastTime.current = now;
+      ctrlRef.current.scrub.x = nx;
+      ctrlRef.current.scrub.y = ny;
+      ctrlRef.current.scrub.active = true;
+      ctrlRef.current.sendScrub({
+        x: nx,
+        y: ny,
+        dx,
+        dy,
+        vx: dx / (dt / 1000),
+        vy: dy / (dt / 1000),
+        active: true,
+        timestamp: now,
+      });
+    } else {
+      const dx = (e.clientX - lastPt.current.x) / rect.width;
+      const dy = (e.clientY - lastPt.current.y) / rect.height;
+      lastPt.current = { x: e.clientX, y: e.clientY };
+      lastTime.current = now;
+      const ev = ctrlRef.current.scrub.applyDelta(dx, dy, dt, now);
+      ctrlRef.current.sendScrub(ev);
+      if (demo === 'orbit') {
+        setLocalOrbit({ yaw: (ev.x - 0.5) * 6.2, pitch: (ev.y - 0.5) * 3.2 });
+      }
+    }
   };
 
-  const onScrubUp = (e: React.PointerEvent) => {
+  const onPadUp = (e: React.PointerEvent, coast: boolean) => {
     if (activePointer.current !== e.pointerId || !ctrlRef.current) return;
     activePointer.current = null;
     ctrlRef.current.sendScrub(ctrlRef.current.scrub.release(performance.now()));
-    startScrubInertia();
-  };
-
-  // --- TILT POINTER SIMULATION (desktop / fallback) ---
-  const updateTiltFromPointer = (e: React.PointerEvent, active: boolean) => {
-    if (!tiltRef.current || !ctrlRef.current) return;
-    const rect = tiltRef.current.getBoundingClientRect();
-    const rx = ((e.clientX - rect.left) / rect.width) * 2 - 1;
-    const ry = ((e.clientY - rect.top) / rect.height) * 2 - 1;
-    const ev = ctrlRef.current.tilt.updateNormalized(ry, rx, 0, active, performance.now());
-    ctrlRef.current.sendTilt(ev);
-  };
-
-  const onTiltDown = (e: React.PointerEvent) => {
-    if (activePointer.current !== null) return;
-    activePointer.current = e.pointerId;
-    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-    updateTiltFromPointer(e, true);
-  };
-
-  const onTiltMove = (e: React.PointerEvent) => {
-    if (activePointer.current !== e.pointerId) return;
-    updateTiltFromPointer(e, true);
-  };
-
-  const onTiltUp = (e: React.PointerEvent) => {
-    if (activePointer.current !== e.pointerId || !ctrlRef.current) return;
-    activePointer.current = null;
-    // Gently return to level
-    let frames = 0;
-    const settle = () => {
-      if (!ctrlRef.current || activePointer.current !== null || frames++ > 36) return;
-      const ev = ctrlRef.current.tilt.updateNormalized(0, 0, 0, false, performance.now());
-      ctrlRef.current.sendTilt(ev);
-      if (Math.hypot(ev.pitch, ev.roll) > 0.005) {
-        inertiaRaf.current = requestAnimationFrame(settle);
-      }
-    };
-    inertiaRaf.current = requestAnimationFrame(settle);
+    if (coast) startScrubInertia();
   };
 
   const activeTickIndex = ((dialDetent % DETENTS) + DETENTS) % DETENTS;
-  const evReadout = Math.max(-1.5, Math.min(1.5, (dialAngle / 15) * 0.12));
 
   return (
     <div className="controller-root" data-standalone={standalone} data-phone-controller="true">
-      {/* Top compact header */}
-      <div className="phone-header">
-        <span className="phone-title">web-pocket</span>
-        <span className="phone-mode-tag tabular">
-          {mode === 'dial' ? '24 detents' : mode === 'scrub' ? '2D scrub' : 'Gyro'}
-        </span>
-      </div>
-
-      {/* Main tactile surface */}
+      {/* Main pure tactile hardware surface — morphs cleanly per demo */}
       <div className="phone-stage">
-        {mode === 'dial' && (
+        {demo === 'keynote' && (
+          <div className="keynote-remote">
+            <div className="remote-counter tabular">
+              {String(((displaySlide % TOTAL_SLIDES) + TOTAL_SLIDES) % TOTAL_SLIDES + 1).padStart(2, '0')}
+              <span className="remote-counter-dim"> / 0{TOTAL_SLIDES}</span>
+            </div>
+
+            <div
+              ref={padRef}
+              className="laser-pad"
+              onPointerDown={(e) => onPadDown(e, padRef.current, true)}
+              onPointerMove={(e) => onPadMove(e, padRef.current, true)}
+              onPointerUp={(e) => onPadUp(e, false)}
+              onPointerCancel={(e) => onPadUp(e, false)}
+            >
+              <div
+                className="laser-pad-dot"
+                data-active={scrubPos.active}
+                style={{
+                  transform: `translate3d(${(scrubPos.x * 224).toFixed(1)}px, ${(scrubPos.y * 288).toFixed(1)}px, 0)`,
+                }}
+              />
+            </div>
+
+            <div className="remote-clicks">
+              <button
+                type="button"
+                className="clicker-btn"
+                aria-label="Previous slide"
+                onClick={() => stepSlide(-1)}
+              >
+                <svg width="20" height="20" viewBox="0 0 20 20" fill="none">
+                  <path d="M12.5 4.5L7 10l5.5 5.5" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" />
+                </svg>
+              </button>
+              <button
+                type="button"
+                className="clicker-btn clicker-primary"
+                aria-label="Next slide"
+                onClick={() => stepSlide(1)}
+              >
+                <svg width="20" height="20" viewBox="0 0 20 20" fill="none">
+                  <path d="M7.5 4.5L13 10l-5.5 5.5" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" />
+                </svg>
+              </button>
+            </div>
+          </div>
+        )}
+
+        {demo === 'orbit' && (
+          <div
+            ref={orbRef}
+            className="orb-pad"
+            onPointerDown={(e) => onPadDown(e, orbRef.current, false)}
+            onPointerMove={(e) => onPadMove(e, orbRef.current, false)}
+            onPointerUp={(e) => onPadUp(e, true)}
+            onPointerCancel={(e) => onPadUp(e, true)}
+          >
+            <canvas ref={orbCanvasRef} className="orb-canvas" />
+          </div>
+        )}
+
+        {demo === 'turntable' && (
           <div
             ref={dialRef}
             className="dial-wrap"
@@ -296,7 +417,7 @@ export const PhoneController: React.FC<PhoneControllerProps> = ({
             onPointerUp={onDialUp}
             onPointerCancel={onDialUp}
           >
-            <svg className="dial-ticks-svg" viewBox="0 0 224 224">
+            <svg className="dial-ticks-svg" viewBox="0 0 226 226">
               {Array.from({ length: DETENTS }, (_, i) => {
                 const deg = i * (360 / DETENTS);
                 const isCardinal = i % 6 === 0;
@@ -304,14 +425,14 @@ export const PhoneController: React.FC<PhoneControllerProps> = ({
                 return (
                   <line
                     key={i}
-                    x1="112"
+                    x1="113"
                     y1={isCardinal ? 4 : 8}
-                    x2="112"
+                    x2="113"
                     y2={isCardinal ? 20 : 18}
                     stroke={isActive ? '#ff4f00' : isCardinal ? '#111110' : 'rgba(17,17,16,0.22)'}
                     strokeWidth={isActive ? 2.5 : isCardinal ? 1.75 : 1.25}
                     strokeLinecap="round"
-                    transform={`rotate(${deg} 112 112)`}
+                    transform={`rotate(${deg} 113 113)`}
                   />
                 );
               })}
@@ -326,28 +447,23 @@ export const PhoneController: React.FC<PhoneControllerProps> = ({
                 <div className="dial-indicator" />
                 <div className="dial-thumb-well" />
               </div>
-              <div className="dial-center-readout">
-                <span className="dial-readout-val tabular">
-                  {evReadout >= 0 ? `+${evReadout.toFixed(1)}` : evReadout.toFixed(1)}
-                </span>
-                <span className="dial-readout-unit">EV</span>
-              </div>
+              <div className="dial-center-cap" />
             </div>
           </div>
         )}
 
-        {mode === 'scrub' && (
+        {demo === 'optics' && (
           <div
-            ref={scrubRef}
+            ref={padRef}
             className="scrub-pad"
-            onPointerDown={onScrubDown}
-            onPointerMove={onScrubMove}
-            onPointerUp={onScrubUp}
-            onPointerCancel={onScrubUp}
+            onPointerDown={(e) => onPadDown(e, padRef.current, false)}
+            onPointerMove={(e) => onPadMove(e, padRef.current, false)}
+            onPointerUp={(e) => onPadUp(e, true)}
+            onPointerCancel={(e) => onPadUp(e, true)}
           >
             <div
               className="scrub-cross-x"
-              style={{ transform: `translate3d(0, ${(scrubPos.y * 292).toFixed(1)}px, 0)` }}
+              style={{ transform: `translate3d(0, ${(scrubPos.y * 372).toFixed(1)}px, 0)` }}
             />
             <div
               className="scrub-cross-y"
@@ -356,73 +472,31 @@ export const PhoneController: React.FC<PhoneControllerProps> = ({
             <div
               className="scrub-puck"
               style={{
-                transform: `translate3d(${(scrubPos.x * 228).toFixed(1)}px, ${(scrubPos.y * 292).toFixed(1)}px, 0)`,
+                transform: `translate3d(${(scrubPos.x * 228).toFixed(1)}px, ${(scrubPos.y * 372).toFixed(1)}px, 0)`,
               }}
             />
-            <div className="scrub-coords tabular">
-              <span>{Math.round(4200 + scrubPos.x * 2600)}K</span>
-              <span>{(1 + (1 - scrubPos.y) * 0.26).toFixed(2)}×</span>
-            </div>
-          </div>
-        )}
-
-        {mode === 'tilt' && (
-          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 14 }}>
-            <div
-              ref={tiltRef}
-              className="tilt-pad"
-              onPointerDown={onTiltDown}
-              onPointerMove={onTiltMove}
-              onPointerUp={onTiltUp}
-              onPointerCancel={onTiltUp}
-            >
-              <div className="tilt-axis-h" />
-              <div className="tilt-axis-v" />
-              <div className="tilt-ring-mid" />
-              <div className="tilt-ring-inner" />
-              <div
-                className="tilt-bubble"
-                style={{
-                  transform: `translate3d(${(tiltPos.roll * 78).toFixed(1)}px, ${(tiltPos.pitch * 78).toFixed(1)}px, 0)`,
-                }}
-              />
-            </div>
-            {standalone && !gyroReady && (
-              <button type="button" className="install-btn" onClick={requestIosGyro}>
-                Enable gyroscope
-              </button>
-            )}
           </div>
         )}
       </div>
 
-      {/* Bottom mode switcher */}
-      <div className="phone-footer">
-        <div className="phone-mode-bar">
-          {(['dial', 'scrub', 'tilt'] as PocketMode[]).map((m) => (
+      {/* Standalone real iPhone mode switcher */}
+      {standalone && onDemoChange && (
+        <div className="phone-mode-bar" style={{ gridTemplateColumns: 'repeat(4, 1fr)' }}>
+          {(['keynote', 'orbit', 'turntable', 'optics'] as DemoKind[]).map((d) => (
             <button
-              key={m}
+              key={d}
               type="button"
               className="phone-mode-btn"
-              data-active={mode === m}
-              onClick={() => switchMode(m)}
+              data-active={demo === d}
+              onClick={() => onDemoChange(d)}
             >
-              {m === 'dial' ? 'Dial' : m === 'scrub' ? 'Scrub' : 'Tilt'}
+              {d === 'keynote' ? 'Slides' : d === 'orbit' ? '3D' : d === 'turntable' ? 'Deck' : 'Lens'}
             </button>
           ))}
         </div>
-        <div className="phone-caption">
-          {mode === 'dial'
-            ? 'Drag around the ring'
-            : mode === 'scrub'
-            ? 'Slide to scrub & zoom'
-            : standalone
-            ? 'Tilt phone or drag surface'
-            : 'Drag to simulate tilt'}
-        </div>
-      </div>
+      )}
 
-      {/* Pairing handshake overlay (for opening demo transition) */}
+      {/* Lightning-fast QR pairing overlay (opening hook) */}
       {pairingQrSvg && (
         <div className="pairing-overlay" data-hidden={pairingStage === 'hidden'}>
           <div className="pairing-qr-frame">
@@ -430,28 +504,23 @@ export const PhoneController: React.FC<PhoneControllerProps> = ({
             <div
               className="pairing-scan-line"
               data-scanning={pairingStage === 'scanning'}
-              style={{
-                opacity: pairingStage === 'scanning' ? 1 : 0,
-              }}
+              style={{ opacity: pairingStage === 'scanning' ? 1 : 0 }}
             />
           </div>
           <div className="pairing-label">
-            {pairingStage === 'locked' ? 'Paired' : 'Scan to connect'}
-          </div>
-          <div className="pairing-sub">
-            {pairingStage === 'locked' ? '120Hz haptic dial ready' : 'WebRTC P2P · No app'}
+            {pairingStage === 'locked' ? 'Paired' : 'Scan'}
           </div>
         </div>
       )}
 
-      {/* Simulated finger indicator during choreographed launch capture */}
+      {/* Frosted hardware touch puck during choreographed demo */}
       {demoFinger && demoFinger.visible && (
         <div
           className="demo-finger"
           data-pressed={demoFinger.pressed}
           style={{
             transform: `translate3d(${demoFinger.x.toFixed(1)}px, ${demoFinger.y.toFixed(1)}px, 0) scale(${
-              demoFinger.pressed ? 0.88 : 1
+              demoFinger.pressed ? 0.86 : 1
             })`,
           }}
         />

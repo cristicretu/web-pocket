@@ -6,18 +6,27 @@ import {
   type ConnectionState,
   type PocketController,
   type PocketHost,
-  type PocketMode,
   type TransportKind,
 } from './lib';
-import { DesktopStage } from './ui/DesktopStage';
+import { KeynoteDemo, TOTAL_SLIDES } from './ui/demos/KeynoteDemo';
+import { OpticsDemo } from './ui/demos/OpticsDemo';
+import { Orbit3DDemo } from './ui/demos/Orbit3DDemo';
+import { TurntableDemo } from './ui/demos/TurntableDemo';
 import { PairModal } from './ui/PairModal';
-import { PhoneController } from './ui/PhoneController';
+import { PhoneController, type DemoKind } from './ui/PhoneController';
+
+const DEMOS: readonly { id: DemoKind; label: string }[] = [
+  { id: 'keynote', label: 'Keynote' },
+  { id: 'orbit', label: '3D' },
+  { id: 'turntable', label: 'Turntable' },
+  { id: 'optics', label: 'Optics' },
+];
 
 function getUrlParams() {
   const sp = new URLSearchParams(window.location.search);
   return {
     pocketRoom: sp.get('pocket'),
-    modeParam: (sp.get('mode') as PocketMode | null) ?? 'dial',
+    demoParam: (sp.get('demo') as DemoKind | null) ?? 'keynote',
     clean: sp.get('clean') === '1',
     slow: Math.max(1, Number(sp.get('slow')) || 1),
   };
@@ -25,15 +34,16 @@ function getUrlParams() {
 
 export const App: React.FC = () => {
   const params = useMemo(getUrlParams, []);
+  const [standaloneDemo, setStandaloneDemo] = useState<DemoKind>(params.demoParam);
 
-  // Standalone iPhone / mobile controller route: `/?pocket=<room>`
   if (params.pocketRoom) {
     return (
       <PhoneController
         room={params.pocketRoom}
-        initialMode={params.modeParam}
+        demo={standaloneDemo}
         standalone
         audio={false}
+        onDemoChange={setStandaloneDemo}
       />
     );
   }
@@ -42,20 +52,21 @@ export const App: React.FC = () => {
 };
 
 const Playground: React.FC<{ clean: boolean; slow: number }> = ({ clean, slow }) => {
-  const [mode, setMode] = useState<PocketMode>('dial');
-  const [scene] = useState<'alpine' | 'studio'>('alpine');
+  const [demo, setDemo] = useState<DemoKind>('keynote');
   const [audioOn, setAudioOn] = useState(true);
   const [pairOpen, setPairOpen] = useState(false);
-  const [copiedNpm, setCopiedNpm] = useState(false);
 
-  const [dialState, setDialState] = useState({ angle: 0, detent: 0, velocity: 0 });
-  const [scrubState, setScrubState] = useState({ x: 0.5, y: 0.5 });
-  const [tiltState, setTiltState] = useState({ pitch: 0, roll: 0 });
+  // Live desktop world states driven over real `web-pocket` BroadcastChannel / WebRTC
+  const [slideIndex, setSlideIndex] = useState(0);
+  const [laser, setLaser] = useState({ x: 0.5, y: 0.5, active: false });
+  const [orbit, setOrbit] = useState({ yaw: 0.45, pitch: 0.28, zoom: 1.0 });
+  const [deck, setDeck] = useState({ angle: 0, velocity: 0 });
+  const [optics, setOptics] = useState({ x: 0.5, y: 0.46 });
+
   const [connState, setConnState] = useState<ConnectionState>('waiting');
   const [transport, setTransport] = useState<TransportKind>('none');
   const [lanOrigin, setLanOrigin] = useState(() => window.location.origin);
 
-  // Opening pairing overlay & simulated finger for launch choreography
   const [pairingStage, setPairingStage] = useState<'hidden' | 'scanning' | 'locked'>(
     clean ? 'scanning' : 'hidden'
   );
@@ -66,39 +77,57 @@ const Playground: React.FC<{ clean: boolean; slow: number }> = ({ clean, slow })
     pressed: boolean;
   } | null>(null);
 
+  const demoRef = useRef<DemoKind>(demo);
+  demoRef.current = demo;
   const pocketRef = useRef<PocketHost | null>(null);
   const phoneCtrlRef = useRef<PocketController | null>(null);
   const demoRafRef = useRef<number>(0);
+  const lastDetentRef = useRef<number>(0);
 
-  // Create real `web-pocket` host instance once
-  const room = useMemo(() => 'studio-' + Math.random().toString(36).slice(2, 6), []);
+  const room = useMemo(() => 'wp-' + Math.random().toString(36).slice(2, 6), []);
 
   useEffect(() => {
     const pocket = createPocket({ room, mode: 'dial', detents: 24, haptics: true, audio: true });
     pocketRef.current = pocket;
 
     const u1 = pocket.on('turn', (ev) => {
-      setDialState({ angle: ev.angle, detent: ev.detent, velocity: ev.velocity });
+      const cur = demoRef.current;
+      if (cur === 'keynote') {
+        if (ev.crossed) {
+          const step = ev.detent > lastDetentRef.current ? 1 : -1;
+          lastDetentRef.current = ev.detent;
+          setSlideIndex((s) => (s + step + TOTAL_SLIDES) % TOTAL_SLIDES);
+        }
+      } else if (cur === 'turntable') {
+        lastDetentRef.current = ev.detent;
+        setDeck({ angle: ev.angle, velocity: ev.velocity });
+      }
     });
+
     const u2 = pocket.on('scrub', (ev) => {
-      setScrubState({ x: ev.x, y: ev.y });
+      const cur = demoRef.current;
+      if (cur === 'keynote') {
+        setLaser({ x: ev.x, y: ev.y, active: ev.active });
+      } else if (cur === 'orbit') {
+        setOrbit({
+          yaw: 0.45 + (ev.x - 0.5) * 6.4,
+          pitch: 0.28 + (ev.y - 0.5) * 3.1,
+          zoom: 1.0,
+        });
+      } else if (cur === 'optics') {
+        setOptics({ x: ev.x, y: ev.y });
+      }
     });
-    const u3 = pocket.on('tilt', (ev) => {
-      setTiltState({ pitch: ev.pitch, roll: ev.roll });
-    });
-    const u4 = pocket.on('mode', ({ mode: m }) => {
-      setMode(m);
-    });
-    const u5 = pocket.on('connect', ({ state, transport: tr }) => {
+
+    const u3 = pocket.on('connect', ({ state, transport: tr }) => {
       setConnState(state);
       setTransport(tr);
     });
-    const u6 = pocket.on('disconnect', ({ state, transport: tr }) => {
+    const u4 = pocket.on('disconnect', ({ state, transport: tr }) => {
       setConnState(state);
       setTransport(tr);
     });
 
-    // Discover LAN IP from Vite dev middleware so QR works on real iPhones on local Wi-Fi
     fetch('/__pocket/info')
       .then((r) => (r.ok ? r.json() : null))
       .then((info: { lanIp?: string; port?: number } | null) => {
@@ -114,18 +143,23 @@ const Playground: React.FC<{ clean: boolean; slow: number }> = ({ clean, slow })
       u2();
       u3();
       u4();
-      u5();
-      u6();
       pocket.destroy();
       pocketRef.current = null;
     };
   }, [room]);
 
-  const handleModeChange = useCallback((next: PocketMode) => {
-    setMode(next);
-    pocketRef.current?.setMode(next);
-    if (audioOn) playTactileClick('switch', 1);
-  }, [audioOn]);
+  const switchDemo = useCallback(
+    (next: DemoKind) => {
+      setDemo(next);
+      demoRef.current = next;
+      if (next === 'turntable') {
+        phoneCtrlRef.current?.dial.reset(0);
+        setDeck({ angle: 0, velocity: 0 });
+      }
+      if (audioOn) playTactileClick('switch', 1);
+    },
+    [audioOn]
+  );
 
   const toggleAudio = () => {
     const next = !audioOn;
@@ -134,205 +168,257 @@ const Playground: React.FC<{ clean: boolean; slow: number }> = ({ clean, slow })
     if (next) playTactileClick('detent', 1.05);
   };
 
-  const copyInstall = () => {
-    navigator.clipboard?.writeText('npm i web-pocket').catch(() => {});
-    setCopiedNpm(true);
-    setTimeout(() => setCopiedNpm(false), 1600);
-  };
-
-  // Real-physics 12-second launch choreography driven via Space key (drives real controller -> BroadcastChannel -> host!)
+  // High-impact 14s 4-world viral launch choreography (Space key or record.mjs)
   const runDemoChoreography = useCallback(() => {
     const ctrl = phoneCtrlRef.current;
     if (!ctrl) return;
     cancelAnimationFrame(demoRafRef.current);
 
-    // Reset state cleanly
+    // Reset all 4 worlds cleanly
     ctrl.dial.reset(0);
     ctrl.scrub.reset(0.5, 0.5);
-    ctrl.setMode('dial');
-    setMode('dial');
-    setDialState({ angle: 0, detent: 0, velocity: 0 });
-    setScrubState({ x: 0.5, y: 0.5 });
+    lastDetentRef.current = 0;
+    demoRef.current = 'keynote';
+    setDemo('keynote');
+    setSlideIndex(0);
+    setLaser({ x: 0.5, y: 0.5, active: false });
+    setOrbit({ yaw: 0.45, pitch: 0.28, zoom: 1.0 });
+    setDeck({ angle: 0, velocity: 0 });
+    setOptics({ x: 0.5, y: 0.46 });
     setPairingStage('scanning');
-    setDemoFinger({ x: 134, y: 274, visible: false, pressed: false });
+    setDemoFinger({ x: 134, y: 270, visible: false, pressed: false });
 
     const startPerf = performance.now();
     let lastPerf = startPerf;
+
     let lockedDone = false;
     let hiddenDone = false;
-    let flippedToScrub = false;
-    let dialReleased = false;
-    let scrubReleased = false;
-    let prevTargetAngle = 0;
-    let prevScrubTargetX = 0.5;
-    let prevScrubTargetY = 0.5;
-    let lastScrubNotch = 5;
+    let slide2Clicked = false;
+    let slide3Clicked = false;
+    let enteredOrbit = false;
+    let orbitReleased = false;
+    let enteredTurntable = false;
+    let deckReleased = false;
+    let enteredOptics = false;
+    let opticsReleased = false;
+
+    let prevOrbitX = 0.5;
+    let prevOrbitY = 0.5;
+    let prevDeckAngle = 0;
+    let prevOpticsX = 0.5;
+    let prevOpticsY = 0.46;
+    let lastOpticsNotch = 5;
 
     // Phone screen inner geometry: 268 x 564
-    // Dial center in controller-root: x=134, y=272, radius=60
-    const dialCx = 134;
-    const dialCy = 272;
-    const dialR = 60;
-
-    // Scrub pad center in controller-root: x=134, y=272, width=228, height=292
-    const scrubLeft = 134 - 114;
-    const scrubTop = 272 - 146;
-
+    // Keynote laser pad: x=22..246 (w=224), y=126..414 (h=288)
+    // Keynote Next button center: x=191, y=476
+    // Dial / 3D orb center: x=134, y=282, dialR=62
+    // Optics scrub pad: x=20..248 (w=228), y=96..468 (h=372)
     const easeInOut = (t: number) =>
       t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
 
     const step = () => {
-      // Always use performance.now() (wall clock) rather than rAF's timeline arg,
-      // which Chrome CDP scales under Animation.setPlaybackRate!
       const now = performance.now();
-      const elapsedSec = (now - startPerf) / (1000 * slow);
+      const t = (now - startPerf) / (1000 * slow);
       const dtMs = Math.max(4, Math.min(32, (now - lastPerf) / slow));
       lastPerf = now;
 
-      // 0.00 -> 0.85s: QR scan sweep
-      // 0.85 -> 1.35s: Lock click & transition to live Dial
-      if (elapsedSec >= 0.85 && !lockedDone) {
+      // === 0.00 -> 0.95s: Lightning QR lock-in ===
+      if (t >= 0.55 && !lockedDone) {
         lockedDone = true;
         setPairingStage('locked');
         playTactileClick('lock', 1);
       }
-      if (elapsedSec >= 1.35 && !hiddenDone) {
+      if (t >= 0.92 && !hiddenDone) {
         hiddenDone = true;
         setPairingStage('hidden');
       }
 
-      // 1.45 -> 1.75s: Finger arrives cleanly at top of machined dial
-      if (elapsedSec >= 1.45 && elapsedSec < 1.75) {
-        const p = easeInOut((elapsedSec - 1.45) / 0.3);
+      // === 1.00 -> 4.30s: DEMO 1 — Keynote + Glowing Laser Pointer ===
+      if (t >= 1.0 && t < 2.2) {
+        // Laser draws a smooth sweep underlining "web-pocket" on Slide 1
+        const p = (t - 1.0) / 1.2;
+        const u = easeInOut(p);
+        const lx = 0.24 + 0.52 * u;
+        const ly = 0.5 + Math.sin(u * Math.PI * 1.5) * 0.045;
+        ctrl.sendScrub({ x: lx, y: ly, dx: 0, dy: 0, vx: 0, vy: 0, active: true, timestamp: now });
         setDemoFinger({
-          x: dialCx + (1 - p) * 24,
-          y: dialCy - dialR + (1 - p) * 18,
+          x: 22 + lx * 224,
+          y: 126 + ly * 288,
           visible: true,
-          pressed: false,
+          pressed: true,
+        });
+      } else if (t >= 2.2 && t < 2.52) {
+        // Lift laser, move to Next (>) clicker button
+        if (t < 2.28) ctrl.sendScrub({ x: 0.76, y: 0.48, dx: 0, dy: 0, vx: 0, vy: 0, active: false, timestamp: now });
+        const p = easeInOut((t - 2.2) / 0.32);
+        setDemoFinger({
+          x: 192 + (191 - 192) * p,
+          y: 264 + (476 - 264) * p,
+          visible: true,
+          pressed: p > 0.75,
         });
       }
 
-      // 1.75 -> 4.65s: Continuous accelerating clockwise sweep (+180 deg = 12 detents, +0.0 -> +1.44 EV, f/2.8 -> f/8.0)
-      if (elapsedSec >= 1.75 && elapsedSec < 4.65) {
-        const p = (elapsedSec - 1.75) / 2.9;
-        const targetAngle = 180 * easeInOut(p);
-        const delta = targetAngle - prevTargetAngle;
-        prevTargetAngle = targetAngle;
+      // Tap Next -> Slide 2 (4.9 KB · 120 Hz · 0 apps)
+      if (t >= 2.52 && !slide2Clicked) {
+        slide2Clicked = true;
+        ctrl.sendTurn(ctrl.dial.applyDelta(15, 16, now));
+      }
+
+      if (t >= 2.68 && t < 3.55) {
+        // Laser glides up & circles "120 Hz" cleanly in center of Slide 2
+        const p = (t - 2.68) / 0.87;
+        const ang = p * Math.PI * 2 - Math.PI * 0.5;
+        const lx = 0.5 + Math.cos(ang) * 0.16;
+        const ly = 0.47 + Math.sin(ang) * 0.14;
+        ctrl.sendScrub({ x: lx, y: ly, dx: 0, dy: 0, vx: 0, vy: 0, active: true, timestamp: now });
+        setDemoFinger({
+          x: 22 + lx * 224,
+          y: 126 + ly * 288,
+          visible: true,
+          pressed: true,
+        });
+      } else if (t >= 3.55 && t < 3.85) {
+        if (t < 3.62) ctrl.sendScrub({ x: 0.5, y: 0.33, dx: 0, dy: 0, vx: 0, vy: 0, active: false, timestamp: now });
+        const p = easeInOut((t - 3.55) / 0.3);
+        setDemoFinger({
+          x: 134 + (191 - 134) * p,
+          y: 221 + (476 - 221) * p,
+          visible: true,
+          pressed: p > 0.75,
+        });
+      }
+
+      // Tap Next -> Slide 3 (Full-bleed architectural studio photo)
+      if (t >= 3.85 && !slide3Clicked) {
+        slide3Clicked = true;
+        ctrl.sendTurn(ctrl.dial.applyDelta(15, 16, now));
+      }
+
+      // === 4.35 -> 7.75s: DEMO 2 — Real-Time 3D Machined Torus Knot Orbit ===
+      if (t >= 4.35 && !enteredOrbit) {
+        enteredOrbit = true;
+        demoRef.current = 'orbit';
+        setDemo('orbit');
+        ctrl.scrub.reset(0.5, 0.5);
+        prevOrbitX = 0.5;
+        prevOrbitY = 0.5;
+        playTactileClick('switch', 1.02);
+      }
+
+      if (t >= 4.55 && t < 7.15) {
+        // Silky figure-8 3D orbit drag across ceramic trackball sphere!
+        const p = (t - 4.55) / 2.6;
+        const tx = 0.5 + Math.sin(p * Math.PI * 1.55) * 0.36;
+        const ty = 0.5 + Math.sin(p * Math.PI * 2.1) * 0.24;
+        const dx = tx - prevOrbitX;
+        const dy = ty - prevOrbitY;
+        prevOrbitX = tx;
+        prevOrbitY = ty;
+        const ev = ctrl.scrub.applyDelta(dx * 1.35, dy * 1.35, dtMs, now);
+        ctrl.sendScrub(ev);
+        setDemoFinger({
+          x: 134 + (ev.x - 0.5) * 168,
+          y: 282 + (ev.y - 0.5) * 168,
+          visible: true,
+          pressed: true,
+        });
+      } else if (t >= 7.15 && t < 7.75) {
+        if (!orbitReleased) {
+          orbitReleased = true;
+          ctrl.sendScrub(ctrl.scrub.release(now));
+          setDemoFinger((f) => (f ? { ...f, pressed: false } : f));
+        }
+        const ev = ctrl.scrub.stepInertia(dtMs, now);
+        if (ev) ctrl.sendScrub(ev);
+      }
+
+      // === 7.75 -> 11.15s: DEMO 3 — Braun Turntable + Live Oscilloscope ===
+      if (t >= 7.75 && !enteredTurntable) {
+        enteredTurntable = true;
+        demoRef.current = 'turntable';
+        setDemo('turntable');
+        ctrl.dial.reset(0);
+        prevDeckAngle = 0;
+        playTactileClick('switch', 1.05);
+      }
+
+      if (t >= 8.0 && t < 10.65) {
+        // Accelerating clockwise spin (+225 deg) then quick scratch-back (-60 deg)
+        const p = (t - 8.0) / 2.65;
+        let targetAngle: number;
+        if (p < 0.72) {
+          targetAngle = 225 * easeInOut(p / 0.72);
+        } else {
+          targetAngle = 225 - 60 * easeInOut((p - 0.72) / 0.28);
+        }
+        const delta = targetAngle - prevDeckAngle;
+        prevDeckAngle = targetAngle;
         const ev = ctrl.dial.applyDelta(delta, dtMs, now);
         ctrl.sendTurn(ev);
 
         const rad = ((targetAngle - 90) * Math.PI) / 180;
         setDemoFinger({
-          x: dialCx + Math.cos(rad) * dialR,
-          y: dialCy + Math.sin(rad) * dialR,
+          x: 134 + Math.cos(rad) * 62,
+          y: 282 + Math.sin(rad) * 62,
           visible: true,
           pressed: true,
         });
-      }
-
-      // 4.65 -> 5.65s: Counter-clockwise fine micro-adjustment (-60 deg = 4 detents)
-      if (elapsedSec >= 4.65 && elapsedSec < 5.65) {
-        const p = easeInOut((elapsedSec - 4.65) / 1.0);
-        const targetAngle = 180 - 60 * p;
-        const delta = targetAngle - prevTargetAngle;
-        prevTargetAngle = targetAngle;
-        const ev = ctrl.dial.applyDelta(delta, dtMs, now);
-        ctrl.sendTurn(ev);
-
-        const rad = ((targetAngle - 90) * Math.PI) / 180;
-        setDemoFinger({
-          x: dialCx + Math.cos(rad) * dialR,
-          y: dialCy + Math.sin(rad) * dialR,
-          visible: true,
-          pressed: true,
-        });
-      }
-
-      // 5.65 -> 6.40s: Release dial (magnetic snap) then move down to tap Scrub tab
-      if (elapsedSec >= 5.65 && elapsedSec < 6.4) {
-        if (!dialReleased) {
-          dialReleased = true;
+      } else if (t >= 10.65 && t < 11.15) {
+        if (!deckReleased) {
+          deckReleased = true;
           setDemoFinger((f) => (f ? { ...f, pressed: false } : f));
         }
         const ev = ctrl.dial.stepInertia(dtMs, now);
         if (ev) ctrl.sendTurn(ev);
-        if (elapsedSec >= 5.95) {
-          const p = easeInOut(Math.min(1, (elapsedSec - 5.95) / 0.42));
-          const rad = ((prevTargetAngle - 90) * Math.PI) / 180;
-          const sx = dialCx + Math.cos(rad) * dialR;
-          const sy = dialCy + Math.sin(rad) * dialR;
-          setDemoFinger({
-            x: sx + (134 - sx) * p,
-            y: sy + (497 - sy) * p,
-            visible: true,
-            pressed: p > 0.85,
-          });
-        }
       }
 
-      // 6.40s: Flip cleanly to Precision Scrub mode
-      if (elapsedSec >= 6.4 && !flippedToScrub) {
-        flippedToScrub = true;
-        ctrl.setMode('scrub');
-        setMode('scrub');
-        playTactileClick('switch', 1);
-        prevScrubTargetX = 0.5;
-        prevScrubTargetY = 0.5;
+      // === 11.15 -> 14.20s: DEMO 4 — Optical Glass Loupe + Split Grade ===
+      if (t >= 11.15 && !enteredOptics) {
+        enteredOptics = true;
+        demoRef.current = 'optics';
+        setDemo('optics');
+        ctrl.scrub.reset(0.5, 0.46);
+        prevOpticsX = 0.5;
+        prevOpticsY = 0.46;
+        lastOpticsNotch = 5;
+        playTactileClick('switch', 1.0);
       }
 
-      // 6.55 -> 6.95s: Move finger up onto center of Scrub trackpad
-      if (elapsedSec >= 6.55 && elapsedSec < 6.95) {
-        const p = easeInOut((elapsedSec - 6.55) / 0.4);
-        setDemoFinger({
-          x: 134,
-          y: 497 + (272 - 497) * p,
-          visible: true,
-          pressed: false,
-        });
-      }
-
-      // 6.95 -> 10.60s: Silky 2D glide sweeping Dawn <-> Golden split + optical zoom!
-      if (elapsedSec >= 6.95 && elapsedSec < 10.6) {
-        const p = (elapsedSec - 6.95) / 3.65;
+      if (t >= 11.4 && t < 13.65) {
+        const p = (t - 11.4) / 2.25;
         let tx: number;
         let ty: number;
-        if (p < 0.32) {
-          const u = easeInOut(p / 0.32);
-          tx = 0.5 - 0.34 * u;
-          ty = 0.5 - 0.16 * u;
-        } else if (p < 0.76) {
-          const u = easeInOut((p - 0.32) / 0.44);
-          tx = 0.16 + 0.68 * u;
-          ty = 0.34 + 0.24 * u;
+        if (p < 0.44) {
+          const u = easeInOut(p / 0.44);
+          tx = 0.5 - 0.28 * u; // glide over the dramatic alpine peak on left!
+          ty = 0.46 - 0.08 * u;
         } else {
-          const u = easeInOut((p - 0.76) / 0.24);
-          tx = 0.84 - 0.2 * u;
-          ty = 0.58 - 0.16 * u;
+          const u = easeInOut((p - 0.44) / 0.56);
+          tx = 0.22 + 0.46 * u; // sweep across sunlit horizon ridge to 68%
+          ty = 0.38 + 0.1 * u;
         }
-        const dx = tx - prevScrubTargetX;
-        const dy = ty - prevScrubTargetY;
-        prevScrubTargetX = tx;
-        prevScrubTargetY = ty;
-        const ev = ctrl.scrub.applyDelta(dx * 1.28, dy * 1.28, dtMs, now);
+        const dx = tx - prevOpticsX;
+        const dy = ty - prevOpticsY;
+        prevOpticsX = tx;
+        prevOpticsY = ty;
+        const ev = ctrl.scrub.applyDelta(dx * 1.24, dy * 1.24, dtMs, now);
         ctrl.sendScrub(ev);
         const notch = Math.round(ev.x * 10);
-        if (notch !== lastScrubNotch) {
-          lastScrubNotch = notch;
-          playTactileClick('detent', 0.88 + ev.x * 0.22);
+        if (notch !== lastOpticsNotch) {
+          lastOpticsNotch = notch;
+          playTactileClick('detent', 0.9 + ev.x * 0.2);
         }
-
         setDemoFinger({
-          x: scrubLeft + ev.x * 228,
-          y: scrubTop + ev.y * 292,
+          x: 20 + ev.x * 228,
+          y: 96 + ev.y * 372,
           visible: true,
           pressed: true,
         });
-      }
-
-      // 10.60 -> 12.0s: Release finger, let spring inertia glide calmly to rest
-      if (elapsedSec >= 10.6) {
-        if (!scrubReleased) {
-          scrubReleased = true;
+      } else if (t >= 13.65) {
+        if (!opticsReleased) {
+          opticsReleased = true;
           ctrl.sendScrub(ctrl.scrub.release(now));
           setDemoFinger((f) => (f ? { ...f, pressed: false, visible: false } : f));
         }
@@ -340,7 +426,7 @@ const Playground: React.FC<{ clean: boolean; slow: number }> = ({ clean, slow })
         if (ev) ctrl.sendScrub(ev);
       }
 
-      if (elapsedSec < 12.0) {
+      if (t < 14.35) {
         demoRafRef.current = requestAnimationFrame(step);
       }
     };
@@ -359,50 +445,43 @@ const Playground: React.FC<{ clean: boolean; slow: number }> = ({ clean, slow })
     return () => window.removeEventListener('keydown', onKey);
   }, [pairOpen, runDemoChoreography]);
 
-  const pairingUrl = `${lanOrigin}/?pocket=${encodeURIComponent(room)}&mode=${mode}`;
+  const pairingUrl = `${lanOrigin}/?pocket=${encodeURIComponent(room)}&demo=${demo}`;
   const modalQrSvg = useMemo(() => renderQRSvg(pairingUrl, { size: 196, margin: 2 }), [pairingUrl]);
   const phoneQrSvg = useMemo(() => renderQRSvg(pairingUrl, { size: 136, margin: 2 }), [pairingUrl]);
-
-  const modeIndex = mode === 'dial' ? 0 : mode === 'scrub' ? 1 : 2;
+  const demoIndex = DEMOS.findIndex((d) => d.id === demo);
 
   return (
     <div className="shell" data-playground-ready="true">
-      {/* Quiet, spacious Braun-inspired top bar */}
+      {/* Ultra-minimal gallery topbar — zero subtitles, zero clutter */}
       <header className="topbar">
-        <div className="brand">
-          <span className="brand-name">web-pocket</span>
-          <span className="brand-sub">
-            Turn any iPhone into a 120fps haptic dial, trackpad, or gyro.
-          </span>
+        <span className="brand-name">web-pocket</span>
+
+        <div className="segmented segmented-4" role="tablist" aria-label="Demos">
+          <div
+            className="segmented-thumb segmented-thumb-4"
+            style={{ transform: `translate3d(${demoIndex * 82}px, 0, 0)` }}
+          />
+          {DEMOS.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              role="tab"
+              aria-selected={demo === item.id}
+              className="segmented-btn"
+              data-active={demo === item.id}
+              onClick={() => switchDemo(item.id)}
+            >
+              {item.label}
+            </button>
+          ))}
         </div>
 
         <div className="topbar-controls">
-          <div className="segmented" role="tablist" aria-label="Controller mode">
-            <div
-              className="segmented-thumb"
-              style={{ transform: `translate3d(${modeIndex * 68}px, 0, 0)` }}
-            />
-            {(['dial', 'scrub', 'tilt'] as PocketMode[]).map((m) => (
-              <button
-                key={m}
-                type="button"
-                role="tab"
-                aria-selected={mode === m}
-                className="segmented-btn"
-                data-active={mode === m}
-                onClick={() => handleModeChange(m)}
-              >
-                {m === 'dial' ? 'Dial' : m === 'scrub' ? 'Scrub' : 'Tilt'}
-              </button>
-            ))}
-          </div>
-
           <button
             type="button"
             className="icon-btn"
             onClick={toggleAudio}
-            aria-label={audioOn ? 'Mute tactile audio' : 'Unmute tactile audio'}
-            title={audioOn ? 'Tactile clicks on' : 'Tactile clicks muted'}
+            aria-label={audioOn ? 'Mute audio' : 'Unmute audio'}
           >
             {audioOn ? (
               <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
@@ -442,76 +521,37 @@ const Playground: React.FC<{ clean: boolean; slow: number }> = ({ clean, slow })
               <rect x="2" y="2" width="4.5" height="4.5" rx="0.8" stroke="currentColor" strokeWidth="1.4" />
               <rect x="9.5" y="2" width="4.5" height="4.5" rx="0.8" stroke="currentColor" strokeWidth="1.4" />
               <rect x="2" y="9.5" width="4.5" height="4.5" rx="0.8" stroke="currentColor" strokeWidth="1.4" />
-              <path d="M10 10h1.5v1.5H10V10zm2.5 2.5H14V14h-1.5v-1.5zm0-2.5H14v1.5h-1.5V10zM10 12.5h1.5V14H10v-1.5z" fill="currentColor" />
+              <path
+                d="M10 10h1.5v1.5H10V10zm2.5 2.5H14V14h-1.5v-1.5zm0-2.5H14v1.5h-1.5V10zM10 12.5h1.5V14H10v-1.5z"
+                fill="currentColor"
+              />
             </svg>
-            <span>Pair iPhone</span>
+            <span>Pair</span>
           </button>
         </div>
       </header>
 
-      {/* Main asymmetric stage */}
+      {/* Pure spacious asymmetric gallery stage */}
       <main className="workspace">
         <section className="desktop-col">
-          <DesktopStage
-            mode={mode}
-            dialAngle={dialState.angle}
-            dialDetent={dialState.detent}
-            dialVelocity={dialState.velocity}
-            scrubX={scrubState.x}
-            scrubY={scrubState.y}
-            tiltPitch={tiltState.pitch}
-            tiltRoll={tiltState.roll}
-            scene={scene}
-          />
-
-          <div className="code-strip">
-            <code className="code-snippet">
-              <span className="tok-dim">const</span> pocket <span className="tok-dim">=</span>{' '}
-              createPocket<span className="tok-dim">({'{ '}</span>mode<span className="tok-dim">: </span>
-              <span className="tok-str">&apos;{mode}&apos;</span>
-              {mode === 'dial' && (
-                <>
-                  <span className="tok-dim">, </span>detents<span className="tok-dim">: </span>
-                  <span className="tok-num">24</span>
-                  <span className="tok-dim">, </span>haptics<span className="tok-dim">: </span>
-                  <span className="tok-num">true</span>
-                </>
-              )}
-              {mode === 'scrub' && (
-                <>
-                  <span className="tok-dim">, </span>inertia<span className="tok-dim">: </span>
-                  <span className="tok-num">true</span>
-                  <span className="tok-dim">, </span>haptics<span className="tok-dim">: </span>
-                  <span className="tok-num">true</span>
-                </>
-              )}
-              {mode === 'tilt' && (
-                <>
-                  <span className="tok-dim">, </span>smoothing<span className="tok-dim">: </span>
-                  <span className="tok-num">0.22</span>
-                </>
-              )}
-              <span className="tok-dim">{' })'}</span>
-            </code>
-
-            <button type="button" className="install-btn" onClick={copyInstall}>
-              <span>{copiedNpm ? 'Copied' : 'npm i web-pocket'}</span>
-              {copiedNpm ? (
-                <svg width="12" height="12" viewBox="0 0 14 14" fill="none">
-                  <path d="M2.5 7.5l3 3 6-6.5" stroke="#ff4f00" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
-                </svg>
-              ) : (
-                <svg width="12" height="12" viewBox="0 0 14 14" fill="none">
-                  <rect x="4.5" y="4.5" width="7.5" height="7.5" rx="1.4" stroke="currentColor" strokeWidth="1.25" />
-                  <path d="M9.5 4.5V3a1 1 0 00-1-1H3a1 1 0 00-1 1v5.5a1 1 0 001 1h1.5" stroke="currentColor" strokeWidth="1.25" />
-                </svg>
-              )}
-            </button>
-          </div>
+          {demo === 'keynote' && (
+            <KeynoteDemo
+              slideIndex={slideIndex}
+              laserX={laser.x}
+              laserY={laser.y}
+              laserActive={laser.active}
+            />
+          )}
+          {demo === 'orbit' && (
+            <Orbit3DDemo yaw={orbit.yaw} pitch={orbit.pitch} zoom={orbit.zoom} />
+          )}
+          {demo === 'turntable' && (
+            <TurntableDemo angle={deck.angle} velocity={deck.velocity} />
+          )}
+          {demo === 'optics' && <OpticsDemo x={optics.x} y={optics.y} />}
         </section>
 
-        {/* Live iPhone Companion Hardware Preview */}
-        <aside className="phone-col" aria-label="Interactive iPhone controller preview">
+        <aside className="phone-col" aria-label="iPhone controller">
           <div className="iphone-shell">
             <span className="iphone-btn-power" />
             <span className="iphone-btn-vol-up" />
@@ -521,7 +561,9 @@ const Playground: React.FC<{ clean: boolean; slow: number }> = ({ clean, slow })
                 <div className="dynamic-island" />
                 <PhoneController
                   room={room}
-                  initialMode="dial"
+                  demo={demo}
+                  slideIndex={slideIndex}
+                  orbitAngles={orbit}
                   audio={false}
                   pairingStage={pairingStage}
                   pairingQrSvg={phoneQrSvg}
