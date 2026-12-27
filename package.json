@@ -1,0 +1,40 @@
+{
+  "name": "web-pocket",
+  "version": "0.1.0",
+  "description": "Turn any iPhone into a 120fps wireless haptic dial, trackpad, or gyroscope controller for desktop websites.",
+  "type": "module",
+  "license": "MIT",
+  "sideEffects": false,
+  "main": "./dist/lib/index.js",
+  "module": "./dist/lib/index.js",
+  "types": "./dist/lib/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/lib/index.d.ts",
+      "import": "./dist/lib/index.js"
+    }
+  },
+  "files": [
+    "dist/lib",
+    "README.md"
+  ],
+  "scripts": {
+    "dev": "vite --port 5210 --host",
+    "build": "vite build && bun run build:lib",
+    "build:lib": "bun build src/lib/index.ts --outdir dist/lib --target browser --format esm --minify && tsc -p tsconfig.lib.json",
+    "test": "bun test",
+    "bench": "bun scripts/bench.ts",
+    "record": "bun record.mjs"
+  },
+  "dependencies": {},
+  "devDependencies": {
+    "@types/bun": "^1.5.0",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "@vitejs/plugin-react": "^4.3.4",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "typescript": "^5.7.2",
+    "vite": "^6.0.7"
+  }
+}
