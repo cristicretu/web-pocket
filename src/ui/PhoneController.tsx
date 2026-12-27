@@ -83,7 +83,7 @@ export const PhoneController: React.FC<PhoneControllerProps> = ({
   const lastTime = useRef(0);
   const lastPt = useRef({ x: 0, y: 0 });
   const startPt = useRef({ x: 0, y: 0 });
-  const throwVel = useRef({ vx: 0, vy: 0 });
+  const throwHist = useRef<Array<{ x: number; y: number; t: number }>>([]);
   const inertiaRaf = useRef<number>(0);
 
   const displaySlide = standalone ? localSlide : slideIndex;
@@ -450,27 +450,27 @@ export const PhoneController: React.FC<PhoneControllerProps> = ({
     if (coast) startScrubInertia();
   };
 
-  // --- SPATIAL CROSS-SCREEN CARD THROW GESTURE ---
+  // --- SPATIAL CROSS-SCREEN CARD THROW GESTURE (True 80ms windowed release velocity!) ---
   const onThrowDown = (e: React.PointerEvent) => {
     if (activePointer.current !== null) return;
     activePointer.current = e.pointerId;
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    const now = performance.now();
     startPt.current = { x: e.clientX, y: e.clientY };
     lastPt.current = { x: e.clientX, y: e.clientY };
-    lastTime.current = performance.now();
-    throwVel.current = { vx: 0, vy: 0 };
+    lastTime.current = now;
+    throwHist.current = [{ x: e.clientX, y: e.clientY, t: now }];
   };
 
   const onThrowMove = (e: React.PointerEvent) => {
     if (activePointer.current !== e.pointerId) return;
     const now = performance.now();
-    const dt = Math.max(4, now - lastTime.current) / 1000;
     const dx = e.clientX - startPt.current.x;
     const dy = e.clientY - startPt.current.y;
-    throwVel.current = {
-      vx: throwVel.current.vx * 0.4 + ((e.clientX - lastPt.current.x) / dt) * 0.6,
-      vy: throwVel.current.vy * 0.4 + ((e.clientY - lastPt.current.y) / dt) * 0.6,
-    };
+    const hist = throwHist.current;
+    hist.push({ x: e.clientX, y: e.clientY, t: now });
+    // Keep a rolling 90ms window so release velocity is crisp and accurate on iOS 120Hz touch
+    while (hist.length > 2 && now - hist[0].t > 90) hist.shift();
     lastPt.current = { x: e.clientX, y: e.clientY };
     lastTime.current = now;
     setLocalThrow((prev) => ({ ...prev, dragX: dx, dragY: dy, rot: dx * 0.085 }));
@@ -479,25 +479,35 @@ export const PhoneController: React.FC<PhoneControllerProps> = ({
   const onThrowUp = (e: React.PointerEvent) => {
     if (activePointer.current !== e.pointerId) return;
     activePointer.current = null;
+    const now = performance.now();
     const dx = e.clientX - startPt.current.x;
     const dy = e.clientY - startPt.current.y;
-    const { vx, vy } = throwVel.current;
+    const hist = throwHist.current;
+    const first = hist[0] ?? { x: startPt.current.x, y: startPt.current.y, t: now - 16 };
+    const last = hist[hist.length - 1] ?? { x: e.clientX, y: e.clientY, t: now };
+    const dt = Math.max(0.012, (last.t - first.t) / 1000);
+    const vx = (last.x - first.x) / dt;
+    const vy = (last.y - first.y) / dt;
+    const speed = Math.hypot(vx, vy);
 
-    // Flicked left or up briskly -> launch card OFF the iPhone screen ONTO the desktop!
-    if (dx < -48 || dy < -60 || vx < -320 || vy < -380) {
+    // Flicked left or up briskly -> launch card OFF the iPhone screen ONTO the desktop with real speed!
+    if (dx < -42 || dy < -54 || vx < -240 || vy < -300) {
       const cardIdx = localThrow.topIndex % THROW_DECK.length;
-      // Encode card index + launch velocity over real `web-pocket` Scrub frame!
+      // If user flicked mostly upward, convert upward momentum into leftward desktop travel too
+      const launchVx = vx < -180 ? vx : -Math.max(360, speed * 0.72);
+      const normVx = Math.max(-3.8, Math.min(-0.35, launchVx / 720));
+      const normVy = Math.max(-2.6, Math.min(2.6, vy / 780));
       ctrlRef.current?.sendScrub({
         x: cardIdx / THROW_DECK.length,
-        y: Math.max(0.2, Math.min(0.8, 0.5 + dy / 340)),
+        y: Math.max(0.18, Math.min(0.82, 0.5 + dy / 360)),
         dx: 0,
         dy: 0,
-        vx: Math.min(-0.6, vx / 900),
-        vy: vy / 900,
+        vx: normVx,
+        vy: normVy,
         active: true,
-        timestamp: performance.now(),
+        timestamp: now,
       });
-      if (audio) playTactileClick('switch', 1.12);
+      if (audio) playTactileClick('switch', 0.96 + Math.min(0.32, Math.abs(normVx) * 0.1));
       setLocalThrow({ topIndex: (cardIdx + 1) % THROW_DECK.length, dragX: 0, dragY: 0, rot: 0 });
     } else {
       setLocalThrow((prev) => ({ ...prev, dragX: 0, dragY: 0, rot: 0 }));

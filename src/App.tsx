@@ -153,9 +153,9 @@ export const App: React.FC = () => {
 };
 
 interface ActiveFlightCard extends ThrownCard {
-  tx: number;
-  ty: number;
-  tRot: number;
+  vx: number;
+  vy: number;
+  vRot: number;
 }
 
 const Playground: React.FC<{ clean: boolean }> = ({ clean }) => {
@@ -193,36 +193,73 @@ const Playground: React.FC<{ clean: boolean }> = ({ clean }) => {
 
   const room = useMemo(() => 'wp-' + Math.random().toString(36).slice(2, 6), []);
 
-  // Smooth spring animation for live thrown cards landing on the desktop
+  const latestCardId = thrownCards[thrownCards.length - 1]?.id ?? 0;
+
+  // Real 2D ballistic sliding physics + soft boundary cushion for thrown cards
   useEffect(() => {
-    if (thrownCards.length === 0) return;
+    if (!latestCardId) return;
     let raf = 0;
-    const step = () => {
+    let lastT = performance.now();
+    const step = (now: number) => {
+      const dt = Math.min(0.032, Math.max(0.004, (now - lastT) / 1000));
+      lastT = now;
+      const drag = Math.exp(-4.2 * dt);
+      const spinDrag = Math.exp(-5.0 * dt);
       let moving = false;
+
       setThrownCards((prev) =>
         prev.map((c) => {
-          const dx = c.tx - c.x;
-          const dy = c.ty - c.y;
-          const dr = c.tRot - c.rot;
-          const ds = 1.0 - c.scale;
-          if (Math.abs(dx) > 0.001 || Math.abs(dy) > 0.001 || Math.abs(dr) > 0.05 || Math.abs(ds) > 0.001) {
-            moving = true;
-            return {
-              ...c,
-              x: c.x + dx * 0.16,
-              y: c.y + dy * 0.16,
-              rot: c.rot + dr * 0.16,
-              scale: c.scale + ds * 0.16,
-            };
+          const speed = Math.hypot(c.vx, c.vy);
+          const scaleDiff = 1.0 - c.scale;
+          if (speed < 0.012 && Math.abs(c.vRot) < 0.4 && Math.abs(scaleDiff) < 0.002) {
+            return c.vx === 0 && c.vy === 0 && c.vRot === 0 && c.scale === 1
+              ? c
+              : { ...c, vx: 0, vy: 0, vRot: 0, scale: 1 };
           }
-          return c;
+          moving = true;
+          let x = c.x + c.vx * dt;
+          let y = c.y + c.vy * dt;
+          let vx = c.vx * drag;
+          let vy = c.vy * drag;
+          let rot = c.rot + c.vRot * dt;
+          let vRot = c.vRot * spinDrag;
+
+          // Soft cushion bounce off table edges if user whips a card hard!
+          if (x < 0.16 && vx < 0) {
+            x = 0.16;
+            vx = -vx * 0.36;
+            vRot += vy * 18;
+          } else if (x > 0.88 && vx > 0) {
+            x = 0.88;
+            vx = -vx * 0.36;
+          }
+          if (y < 0.22 && vy < 0) {
+            y = 0.22;
+            vy = -vy * 0.38;
+            vRot -= vx * 16;
+          } else if (y > 0.78 && vy > 0) {
+            y = 0.78;
+            vy = -vy * 0.38;
+            vRot += vx * 16;
+          }
+
+          return {
+            ...c,
+            x,
+            y,
+            vx,
+            vy,
+            rot,
+            vRot,
+            scale: c.scale + scaleDiff * Math.min(1, dt * 11),
+          };
         })
       );
       if (moving) raf = requestAnimationFrame(step);
     };
     raf = requestAnimationFrame(step);
     return () => cancelAnimationFrame(raf);
-  }, [thrownCards.length]);
+  }, [latestCardId]);
 
   useEffect(() => {
     const pocket = createPocket({ room, mode: 'dial', detents: 24, haptics: true, audio: true });
@@ -256,30 +293,25 @@ const Playground: React.FC<{ clean: boolean }> = ({ clean }) => {
       } else if (cur === 'throw' && ev.active) {
         const cardIdx = Math.round(ev.x * THROW_DECK.length) % THROW_DECK.length;
         const spec = THROW_DECK[cardIdx];
-        if (audioRef.current) playTactileClick('lock', 1.08);
+        const rawVx = ev.vx < -0.1 ? ev.vx : -1.1;
+        const rawVy = ev.vy;
+        const speed = Math.hypot(rawVx, rawVy);
+        if (audioRef.current) playTactileClick('lock', 0.92 + Math.min(0.36, speed * 0.12));
         setThrownCards((prev) => {
-          const next = prev.length >= 6 ? prev.slice(1) : prev;
-          const slot = next.length;
-          const targets = [
-            { tx: 0.36, ty: 0.48, tRot: -6.5 },
-            { tx: 0.62, ty: 0.44, tRot: 5.2 },
-            { tx: 0.49, ty: 0.58, tRot: -1.8 },
-            { tx: 0.30, ty: 0.56, tRot: -9.0 },
-            { tx: 0.68, ty: 0.55, tRot: 7.4 },
-            { tx: 0.50, ty: 0.42, tRot: 2.1 },
-          ];
-          const tgt = targets[slot % targets.length];
+          const next = prev.length >= 8 ? prev.slice(1) : prev;
           return [
             ...next,
             {
-              id: Date.now() + slot,
+              id: Date.now() + next.length,
               kind: spec.kind,
-              x: 1.18,
-              y: ev.y,
-              rot: -18,
-              scale: 1.08,
+              x: 1.08,
+              y: Math.max(0.22, Math.min(0.78, ev.y)),
+              vx: rawVx * 1.45,
+              vy: rawVy * 0.92,
+              rot: rawVy * 8 - 6,
+              vRot: rawVy * 52 + rawVx * 14,
+              scale: 1.06 + Math.min(0.08, speed * 0.025),
               opacity: 1,
-              ...tgt,
             },
           ];
         });
