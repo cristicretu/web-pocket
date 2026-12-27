@@ -284,53 +284,39 @@ const Playground: React.FC<{ clean: boolean }> = ({ clean }) => {
     const u3 = pocket.on('connect', ({ state, transport: tr }) => {
       setConnState(state);
       setTransport(tr);
+      const idx = DEMOS.findIndex((d) => d.id === demoRef.current);
+      if (idx >= 0) pocket.sendSync(idx);
     });
     const u4 = pocket.on('disconnect', ({ state, transport: tr }) => {
       setConnState(state);
       setTransport(tr);
     });
-
-    fetch('/__pocket/info')
-      .then((r) => (r.ok ? r.json() : null))
-      .then((info: { lanIp?: string; port?: number } | null) => {
-        if (info?.lanIp && info.lanIp !== '127.0.0.1') {
-          setLanOrigin(`http://${info.lanIp}:${info.port ?? 5210}`);
-        }
-      })
-      .catch(() => {});
-
-    // Bidirectional demo sync with paired real iPhone
-    let syncEs: EventSource | null = null;
-    if (typeof EventSource !== 'undefined') {
-      try {
-        syncEs = new EventSource(`/__pocket/signal?room=${encodeURIComponent(room)}&role=host`);
-        syncEs.onmessage = (e) => {
-          try {
-            const msg = JSON.parse(e.data);
-            if (msg?.t === 'demo' && msg.demo) {
-              setDemo(msg.demo as DemoKind);
-              demoRef.current = msg.demo as DemoKind;
-            } else if (msg?.type === 'peer-join' && msg.role === 'phone') {
-              fetch(`/__pocket/signal?room=${encodeURIComponent(room)}&role=host`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ t: 'demo', demo: demoRef.current }),
-                keepalive: true,
-              }).catch(() => {});
-            }
-          } catch {}
-        };
-      } catch {
-        syncEs = null;
+    const u5 = pocket.on('sync', (code) => {
+      const next = DEMOS[code]?.id;
+      if (next) {
+        setDemo(next);
+        demoRef.current = next;
       }
+    });
+
+    const isLocal = /^(localhost|127\.|192\.168\.|10\.|172\.)/.test(window.location.hostname);
+    if (isLocal) {
+      fetch('/__pocket/info')
+        .then((r) => (r.ok ? r.json() : null))
+        .then((info: { lanIp?: string; port?: number } | null) => {
+          if (info?.lanIp && info.lanIp !== '127.0.0.1') {
+            setLanOrigin(`http://${info.lanIp}:${info.port ?? 5210}`);
+          }
+        })
+        .catch(() => {});
     }
 
     return () => {
-      syncEs?.close();
       u1();
       u2();
       u3();
       u4();
+      u5();
       pocket.destroy();
       pocketRef.current = null;
     };
@@ -345,16 +331,10 @@ const Playground: React.FC<{ clean: boolean }> = ({ clean }) => {
         setDeck({ angle: 0, velocity: 0 });
       }
       if (audioOn) playTactileClick('switch', 1);
-      if (typeof fetch !== 'undefined') {
-        fetch(`/__pocket/signal?room=${encodeURIComponent(room)}&role=host`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ t: 'demo', demo: next }),
-          keepalive: true,
-        }).catch(() => {});
-      }
+      const idx = DEMOS.findIndex((d) => d.id === next);
+      if (idx >= 0) pocketRef.current?.sendSync(idx);
     },
-    [audioOn, room]
+    [audioOn]
   );
 
   const toggleAudio = () => {
@@ -372,7 +352,7 @@ const Playground: React.FC<{ clean: boolean }> = ({ clean }) => {
   const isRemotePaired =
     connState === 'connected' && (transport === 'webrtc' || transport === 'signal');
 
-  const hostSnippet = `import { createPocket } from 'web-pocket'
+  const hostSnippet = `import { createPocket } from '@cristicretu/web-pocket'
 
 const pocket = createPocket({ mode: 'dial', detents: 24, haptics: true })
 
@@ -382,7 +362,7 @@ pocket.on('turn', ({ angle, detent, velocity, crossed }) => {
 
 document.querySelector('#qr')!.innerHTML = pocket.getQRSvg({ size: 180 })`;
 
-  const controllerSnippet = `import { createPocketController } from 'web-pocket'
+  const controllerSnippet = `import { createPocketController } from '@cristicretu/web-pocket'
 
 const room = new URLSearchParams(location.search).get('pocket')!
 const controller = createPocketController({ room, mode: 'dial', detents: 24 })
@@ -535,10 +515,10 @@ controller.sendTurn(ev)`;
               <button
                 type="button"
                 className="install-pill"
-                onClick={() => copyText('npm i web-pocket', 'hero-npm')}
+                onClick={() => copyText('npm i @cristicretu/web-pocket', 'hero-npm')}
               >
                 <span className="install-prompt">$</span>
-                <span>npm i web-pocket</span>
+                <span>npm i @cristicretu/web-pocket</span>
                 <span className="install-copy-hint">
                   {copiedId === 'hero-npm' ? 'Copied' : 'Copy'}
                 </span>
@@ -558,7 +538,7 @@ controller.sendTurn(ev)`;
             <div className="pair-copy">
               <h2 className="section-h2">Test on your iPhone</h2>
               <p className="section-p">
-                Keep your phone on the same Wi-Fi and scan with the native Camera app. Your iPhone immediately drives the stage above and morphs whenever you switch demos.
+                Scan with your iPhone Camera app. Pairs directly peer-to-peer over WebRTC DataChannel with zero backend — works over Wi-Fi or 5G, and morphs whenever you switch demos.
               </p>
               <div className="pair-status-row">
                 <span className="pair-status-label" data-connected={isRemotePaired}>
@@ -636,7 +616,7 @@ controller.sendTurn(ev)`;
             <h2 className="section-h2">Specifications</h2>
             <div className="spec-strip">
               <div className="spec-cell">
-                <span className="spec-val tabular">4.98 KB</span>
+                <span className="spec-val tabular">6.2 KB</span>
                 <span className="spec-key">Core runtime gzipped</span>
               </div>
               <div className="spec-cell">
@@ -691,13 +671,22 @@ controller.sendTurn(ev)`;
               <span className="footer-dim">MIT</span>
             </div>
             <div className="footer-right">
-              <button
-                type="button"
+              <a
+                href="https://github.com/cristicretu/web-pocket"
+                target="_blank"
+                rel="noreferrer"
                 className="text-action"
-                onClick={() => copyText('npm i web-pocket', 'footer-npm')}
               >
-                {copiedId === 'footer-npm' ? 'Copied npm i web-pocket' : 'npm i web-pocket'}
-              </button>
+                GitHub
+              </a>
+              <a
+                href="https://www.npmjs.com/package/@cristicretu/web-pocket"
+                target="_blank"
+                rel="noreferrer"
+                className="text-action"
+              >
+                npm
+              </a>
               <button type="button" className="text-action" onClick={() => setPairOpen(true)}>
                 Pair QR
               </button>

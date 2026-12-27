@@ -1,7 +1,16 @@
 {
-  "name": "web-pocket",
+  "name": "@cristicretu/web-pocket",
   "version": "0.1.0",
   "description": "Turn any iPhone into a 120fps wireless haptic dial, trackpad, or gyroscope controller for desktop websites.",
+  "homepage": "https://web-pocket.cretu.dev",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/cristicretu/web-pocket.git"
+  },
+  "bugs": {
+    "url": "https://github.com/cristicretu/web-pocket/issues"
+  },
+  "author": "Cristian Cretu <https://cretu.dev>",
   "keywords": [
     "haptics",
     "webrtc",

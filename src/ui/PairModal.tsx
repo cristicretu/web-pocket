@@ -71,10 +71,10 @@ export const PairModal: React.FC<PairModalProps> = ({
         <button
           type="button"
           className="install-btn"
-          onClick={() => copy('npm i web-pocket', 'npm')}
+          onClick={() => copy('npm i @cristicretu/web-pocket', 'npm')}
           style={{ width: '100%', justifyContent: 'center', height: 34 }}
         >
-          {copied === 'npm' ? 'Copied' : 'npm i web-pocket'}
+          {copied === 'npm' ? 'Copied' : 'npm i @cristicretu/web-pocket'}
         </button>
       </div>
     </div>

@@ -36,6 +36,7 @@ export interface PhoneControllerProps {
 }
 
 const DETENTS = 24;
+const DEMO_ORDER: readonly DemoKind[] = ['keynote', 'orbit', 'turntable', 'throw'];
 
 export const PhoneController: React.FC<PhoneControllerProps> = ({
   room,
@@ -113,27 +114,15 @@ export const PhoneController: React.FC<PhoneControllerProps> = ({
       setPhoneConn(ev.state);
     });
 
-    // Bidirectional demo sync with desktop host when paired on a real phone
-    let syncEs: EventSource | null = null;
-    if (standalone && typeof EventSource !== 'undefined') {
-      try {
-        syncEs = new EventSource(`/__pocket/signal?room=${encodeURIComponent(room)}&role=phone`);
-        syncEs.onmessage = (e) => {
-          try {
-            const msg = JSON.parse(e.data);
-            if (msg?.t === 'demo' && msg.demo && onDemoChange) {
-              onDemoChange(msg.demo as DemoKind);
-            }
-          } catch {}
-        };
-      } catch {
-        syncEs = null;
-      }
-    }
+    // Bidirectional demo sync right over the zero-backend WebRTC DataChannel
+    const unsubSync = ctrl.onSync((code) => {
+      const next = DEMO_ORDER[code];
+      if (next && onDemoChange) onDemoChange(next);
+    });
 
     return () => {
       unsubState();
-      syncEs?.close();
+      unsubSync();
       cancelAnimationFrame(inertiaRaf.current);
       ctrl.destroy();
       ctrlRef.current = null;
@@ -142,14 +131,8 @@ export const PhoneController: React.FC<PhoneControllerProps> = ({
 
   const handleStandaloneDemoPick = (next: DemoKind) => {
     onDemoChange?.(next);
-    if (standalone && typeof fetch !== 'undefined') {
-      fetch(`/__pocket/signal?room=${encodeURIComponent(room)}&role=phone`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ t: 'demo', demo: next }),
-        keepalive: true,
-      }).catch(() => {});
-    }
+    const idx = DEMO_ORDER.indexOf(next);
+    if (idx >= 0) ctrlRef.current?.sendSync(idx);
   };
 
   // Draw crisp rotating 3D ceramic trackball sphere inside iPhone during 3D Orbit demo

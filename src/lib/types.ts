@@ -51,6 +51,7 @@ export interface PocketEventMap {
   scrub: ScrubEvent;
   tilt: TiltEvent;
   mode: ModeEvent;
+  sync: number;
   connect: ConnectEvent;
   disconnect: ConnectEvent;
 }
@@ -63,6 +64,7 @@ export interface PocketOptions {
   room?: string;
   baseUrl?: string;
   signalUrl?: string;
+  trackers?: string[];
   iceServers?: RTCIceServer[];
 }
 
@@ -74,5 +76,6 @@ export interface PocketControllerOptions {
   audio?: boolean;
   localOnly?: boolean;
   signalUrl?: string;
+  trackers?: string[];
   iceServers?: RTCIceServer[];
 }

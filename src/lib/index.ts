@@ -79,6 +79,7 @@ export interface PocketHost {
   getQRSvg(opts?: QRRenderOptions & { origin?: string }): string;
   setAudio(enabled: boolean): void;
   sendHaptic(style: HapticStyle): void;
+  sendSync(code: number): void;
   on<K extends keyof PocketEventMap>(event: K, fn: (payload: PocketEventMap[K]) => void): () => void;
   off<K extends keyof PocketEventMap>(event: K, fn: (payload: PocketEventMap[K]) => void): void;
   destroy(): void;
@@ -97,6 +98,7 @@ export function createPocket(opts: PocketOptions = {}): PocketHost {
     scrub: new Set(),
     tilt: new Set(),
     mode: new Set(),
+    sync: new Set(),
     connect: new Set(),
     disconnect: new Set(),
   };
@@ -164,6 +166,8 @@ export function createPocket(opts: PocketOptions = {}): PocketHost {
             if (audio) playTactileClick('switch', 1);
             emit('mode', modeEv);
           }
+        } else if (f.type === FrameType.Ping) {
+          emit('sync', f.flags & 255);
         }
       },
       onState(st, kind) {
@@ -204,6 +208,7 @@ export function createPocket(opts: PocketOptions = {}): PocketHost {
       audio = on;
     },
     sendHaptic: (s) => sendCtrl(FrameType.Haptic, hapticToCode(s)),
+    sendSync: (code) => sendCtrl(FrameType.Ping, code & 255),
     on(e, fn) {
       ls[e].add(fn);
       return () => ls[e].delete(fn);
@@ -226,7 +231,9 @@ export interface PocketController {
   sendTurn(ev: TurnEvent): void;
   sendScrub(ev: ScrubEvent): void;
   sendTilt(ev: TiltEvent): void;
+  sendSync(code: number): void;
   onMode(fn: (mode: PocketMode) => void): () => void;
+  onSync(fn: (code: number) => void): () => void;
   onState(fn: (ev: ConnectEvent) => void): () => void;
   destroy(): void;
 }
@@ -242,6 +249,7 @@ export function createPocketController(opts: PocketControllerOptions): PocketCon
   const scrub = new PocketScrubEngine();
   const tilt = new PocketTiltEngine();
   const mLs = new Set<(m: PocketMode) => void>();
+  const yLs = new Set<(code: number) => void>();
   const sLs = new Set<(ev: ConnectEvent) => void>();
   const tx: PocketFrame = { type: FrameType.Turn, flags: 0, seq: 0, a: 0, b: 0, c: 0, d: 0 };
 
@@ -269,6 +277,8 @@ export function createPocketController(opts: PocketControllerOptions): PocketCon
           }
         } else if (f.type === FrameType.Haptic) {
           triggerHaptic(codeToHaptic(f.flags & 7), { haptics, audio });
+        } else if (f.type === FrameType.Ping) {
+          for (const fn of yLs) fn(f.flags & 255);
         }
       },
       onState(st, kind) {
@@ -305,9 +315,14 @@ export function createPocketController(opts: PocketControllerOptions): PocketCon
     },
     sendScrub: (ev) => send(FrameType.Scrub, ev.active ? 1 : 0, ev.x, ev.y, ev.vx, ev.vy),
     sendTilt: (ev) => send(FrameType.Tilt, ev.active ? 1 : 0, ev.pitch, ev.roll, ev.yaw),
+    sendSync: (code) => send(FrameType.Ping, code & 255),
     onMode(fn) {
       mLs.add(fn);
       return () => mLs.delete(fn);
+    },
+    onSync(fn) {
+      yLs.add(fn);
+      return () => yLs.delete(fn);
     },
     onState(fn) {
       sLs.add(fn);
@@ -316,6 +331,7 @@ export function createPocketController(opts: PocketControllerOptions): PocketCon
     destroy() {
       tr.destroy();
       mLs.clear();
+      yLs.clear();
       sLs.clear();
     },
   };

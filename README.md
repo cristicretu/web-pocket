@@ -2,15 +2,17 @@
 
 Turn any iPhone into a 120fps wireless haptic dial, trackpad, or gyroscope controller for desktop websites. Scan a QR code with the native Camera app — no app install, no backend required.
 
-- **4.98 KB gzipped** core runtime (`0` dependencies)
-- **20-byte binary frames** over unreliable WebRTC DataChannel (`ordered: false, maxRetransmits: 0`) with BroadcastChannel & HTTP/SSE fallback
+Live demo: [web-pocket.cretu.dev](https://web-pocket.cretu.dev)
+
+- **Zero backend** — pairs directly peer-to-peer over WebRTC DataChannel (`ordered: false, maxRetransmits: 0`) via public WebSocket WebRTC trackers, with BroadcastChannel & LAN fallback
+- **20-byte binary frames** with 16-bit sequence wrap protection (`~0.1 µs` decode)
 - **iOS Safari haptics** via native `<input type="checkbox" switch>` Taptic trigger, Android `navigator.vibrate()`, and optional Web Audio encoder clicks
-- **Built-in ISO/IEC 18004 QR SVG encoder** (`pocket.getQRSvg()`)
+- **Built-in ISO/IEC 18004 QR SVG encoder** (`pocket.getQRSvg()`), `0` runtime dependencies
 
 ## Install
 
 ```bash
-npm i web-pocket
+npm i @cristicretu/web-pocket
 ```
 
 ## Quick Start
@@ -18,7 +20,7 @@ npm i web-pocket
 ### Desktop Host
 
 ```ts
-import { createPocket } from 'web-pocket';
+import { createPocket } from '@cristicretu/web-pocket';
 
 const pocket = createPocket({ mode: 'dial', detents: 24, haptics: true });
 
@@ -37,7 +39,7 @@ document.querySelector('#qr')!.innerHTML = pocket.getQRSvg({ size: 180 });
 ### Phone Controller
 
 ```ts
-import { createPocketController } from 'web-pocket';
+import { createPocketController } from '@cristicretu/web-pocket';
 
 const room = new URLSearchParams(location.search).get('pocket')!;
 const controller = createPocketController({ room, mode: 'dial', detents: 24 });
@@ -50,23 +52,21 @@ controller.sendTurn(ev);
 ## API
 
 - `createPocket(options?)` — Creates a desktop host session.
-  - `on('turn' | 'scrub' | 'tilt' | 'mode' | 'connect' | 'disconnect', fn)` — Subscribe to real-time controller frames and connection state.
+  - `on('turn' | 'scrub' | 'tilt' | 'mode' | 'sync' | 'connect' | 'disconnect', fn)` — Subscribe to real-time controller frames and connection state.
   - `getPairingUrl(origin?)` / `getQRSvg(options?)` — Generate the phone pairing URL and SVG QR code.
-  - `setMode('dial' | 'scrub' | 'tilt')` — Switch active controller surface.
-  - `sendHaptic('detent' | 'major' | 'lock' | 'switch')` — Trigger haptics on the paired phone.
+  - `setMode('dial' | 'scrub' | 'tilt')` / `sendSync(code)` — Sync mode or custom scene state over the DataChannel.
+  - `sendHaptic('detent' | 'major' | 'lock' | 'switch' | 'boundary')` — Trigger haptics on the paired phone.
   - `setAudio(enabled)` / `destroy()`
 - `createPocketController(options)` — Creates the phone-side controller with `dial` (`PocketDialEngine`), `scrub` (`PocketScrubEngine`), and `tilt` (`PocketTiltEngine`).
 
-## Local Playground & Real iPhone Testing
+## Local Development
 
 ```bash
 bun install
-bun run dev      # Starts playground + LAN pairing server on http://127.0.0.1:5210
-bun test         # 10 unit tests (600 assertions)
+bun run dev      # Playground + local LAN QR pairing on http://127.0.0.1:5210
+bun test         # Unit tests
 bun run bench    # Bundle size & 120Hz frame throughput benchmark
 ```
-
-Connect your iPhone to the same Wi-Fi network as your computer, open `http://localhost:5210`, and scan the live QR code with the iPhone Camera app.
 
 ## License
 

@@ -160,7 +160,7 @@ export const KeynoteDemo: React.FC<KeynoteDemoProps> = ({
         {/* Slide 4: Obsidian Install Slide */}
         <div className="slide slide-dark" data-pos={idx === 3 ? 'active' : 'next'}>
           <div className="slide-install">
-            <span className="slide-cmd">npm i web-pocket</span>
+            <span className="slide-cmd">npm i @cristicretu/web-pocket</span>
             <span className="slide-cursor" />
           </div>
           <span className="slide-num slide-num-inv tabular">04 / 04</span>
