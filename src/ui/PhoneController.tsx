@@ -3,6 +3,7 @@ import {
   createPocketController,
   playTactileClick,
   wrapAngleDelta,
+  type ConnectionState,
   type PocketController,
 } from '../lib';
 import { TOTAL_SLIDES } from './demos/KeynoteDemo';
@@ -58,6 +59,7 @@ export const PhoneController: React.FC<PhoneControllerProps> = ({
   const [scrubPos, setScrubPos] = useState({ x: 0.5, y: 0.5, active: false });
   const [localOrbit, setLocalOrbit] = useState({ yaw: 0.45, pitch: 0.28 });
   const [localSlide, setLocalSlide] = useState(slideIndex);
+  const [phoneConn, setPhoneConn] = useState<ConnectionState>('waiting');
   const [localThrow, setLocalThrow] = useState<PhoneThrowState>({
     topIndex: 0,
     dragX: 0,
@@ -107,12 +109,48 @@ export const PhoneController: React.FC<PhoneControllerProps> = ({
       setScrubPos({ x: ev.x, y: ev.y, active: ev.active });
     };
 
+    const unsubState = ctrl.onState((ev) => {
+      setPhoneConn(ev.state);
+    });
+
+    // Bidirectional demo sync with desktop host when paired on a real phone
+    let syncEs: EventSource | null = null;
+    if (standalone && typeof EventSource !== 'undefined') {
+      try {
+        syncEs = new EventSource(`/__pocket/signal?room=${encodeURIComponent(room)}&role=phone`);
+        syncEs.onmessage = (e) => {
+          try {
+            const msg = JSON.parse(e.data);
+            if (msg?.t === 'demo' && msg.demo && onDemoChange) {
+              onDemoChange(msg.demo as DemoKind);
+            }
+          } catch {}
+        };
+      } catch {
+        syncEs = null;
+      }
+    }
+
     return () => {
+      unsubState();
+      syncEs?.close();
       cancelAnimationFrame(inertiaRaf.current);
       ctrl.destroy();
       ctrlRef.current = null;
     };
   }, [room]);
+
+  const handleStandaloneDemoPick = (next: DemoKind) => {
+    onDemoChange?.(next);
+    if (standalone && typeof fetch !== 'undefined') {
+      fetch(`/__pocket/signal?room=${encodeURIComponent(room)}&role=phone`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ t: 'demo', demo: next }),
+        keepalive: true,
+      }).catch(() => {});
+    }
+  };
 
   // Draw crisp rotating 3D ceramic trackball sphere inside iPhone during 3D Orbit demo
   useEffect(() => {
@@ -406,6 +444,11 @@ export const PhoneController: React.FC<PhoneControllerProps> = ({
 
   return (
     <div className="controller-root" data-standalone={standalone} data-phone-controller="true">
+      {standalone && phoneConn !== 'connected' && (
+        <div className="standalone-status">
+          {phoneConn === 'connecting' ? 'Connecting to desktop…' : 'Waiting for desktop…'}
+        </div>
+      )}
       <div className="phone-stage">
         {demo === 'keynote' && (
           <div className="keynote-remote">
@@ -426,7 +469,8 @@ export const PhoneController: React.FC<PhoneControllerProps> = ({
                 className="laser-pad-dot"
                 data-active={shownScrub.active}
                 style={{
-                  transform: `translate3d(${(shownScrub.x * 224).toFixed(1)}px, ${(shownScrub.y * 288).toFixed(1)}px, 0)`,
+                  left: `${(shownScrub.x * 100).toFixed(2)}%`,
+                  top: `${(shownScrub.y * 100).toFixed(2)}%`,
                 }}
               />
             </div>
@@ -560,7 +604,7 @@ export const PhoneController: React.FC<PhoneControllerProps> = ({
               type="button"
               className="phone-mode-btn"
               data-active={demo === d}
-              onClick={() => onDemoChange(d)}
+              onClick={() => handleStandaloneDemoPick(d)}
             >
               {d === 'keynote' ? 'Slides' : d === 'orbit' ? '3D' : d === 'turntable' ? 'Deck' : 'Throw'}
             </button>

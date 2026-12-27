@@ -170,6 +170,8 @@ const Playground: React.FC<{ clean: boolean }> = ({ clean }) => {
   const [connState, setConnState] = useState<ConnectionState>('waiting');
   const [transport, setTransport] = useState<TransportKind>('none');
   const [lanOrigin, setLanOrigin] = useState(() => window.location.origin);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [codeTab, setCodeTab] = useState<'host' | 'controller'>('host');
 
   const demoRef = useRef<DemoKind>(demo);
   demoRef.current = demo;
@@ -178,6 +180,12 @@ const Playground: React.FC<{ clean: boolean }> = ({ clean }) => {
   const lastDetentRef = useRef<number>(0);
   const audioRef = useRef(audioOn);
   audioRef.current = audioOn;
+
+  const copyText = (text: string, id: string) => {
+    navigator.clipboard?.writeText(text).catch(() => {});
+    setCopiedId(id);
+    setTimeout(() => setCopiedId((prev) => (prev === id ? null : prev)), 1500);
+  };
 
   const room = useMemo(() => 'wp-' + Math.random().toString(36).slice(2, 6), []);
 
@@ -291,7 +299,34 @@ const Playground: React.FC<{ clean: boolean }> = ({ clean }) => {
       })
       .catch(() => {});
 
+    // Bidirectional demo sync with paired real iPhone
+    let syncEs: EventSource | null = null;
+    if (typeof EventSource !== 'undefined') {
+      try {
+        syncEs = new EventSource(`/__pocket/signal?room=${encodeURIComponent(room)}&role=host`);
+        syncEs.onmessage = (e) => {
+          try {
+            const msg = JSON.parse(e.data);
+            if (msg?.t === 'demo' && msg.demo) {
+              setDemo(msg.demo as DemoKind);
+              demoRef.current = msg.demo as DemoKind;
+            } else if (msg?.type === 'peer-join' && msg.role === 'phone') {
+              fetch(`/__pocket/signal?room=${encodeURIComponent(room)}&role=host`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ t: 'demo', demo: demoRef.current }),
+                keepalive: true,
+              }).catch(() => {});
+            }
+          } catch {}
+        };
+      } catch {
+        syncEs = null;
+      }
+    }
+
     return () => {
+      syncEs?.close();
       u1();
       u2();
       u3();
@@ -310,8 +345,16 @@ const Playground: React.FC<{ clean: boolean }> = ({ clean }) => {
         setDeck({ angle: 0, velocity: 0 });
       }
       if (audioOn) playTactileClick('switch', 1);
+      if (typeof fetch !== 'undefined') {
+        fetch(`/__pocket/signal?room=${encodeURIComponent(room)}&role=host`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ t: 'demo', demo: next }),
+          keepalive: true,
+        }).catch(() => {});
+      }
     },
-    [audioOn]
+    [audioOn, room]
   );
 
   const toggleAudio = () => {
@@ -323,137 +366,345 @@ const Playground: React.FC<{ clean: boolean }> = ({ clean }) => {
 
   const pairingUrl = `${lanOrigin}/?pocket=${encodeURIComponent(room)}&demo=${demo}`;
   const modalQrSvg = useMemo(() => renderQRSvg(pairingUrl, { size: 196, margin: 2 }), [pairingUrl]);
+  const inlineQrSvg = useMemo(() => renderQRSvg(pairingUrl, { size: 168, margin: 2 }), [pairingUrl]);
   const phoneQrSvg = useMemo(() => renderQRSvg(pairingUrl, { size: 136, margin: 2 }), [pairingUrl]);
   const demoIndex = DEMOS.findIndex((d) => d.id === demo);
+  const isRemotePaired =
+    connState === 'connected' && (transport === 'webrtc' || transport === 'signal');
+
+  const hostSnippet = `import { createPocket } from 'web-pocket'
+
+const pocket = createPocket({ mode: 'dial', detents: 24, haptics: true })
+
+pocket.on('turn', ({ angle, detent, velocity, crossed }) => {
+  renderDial(angle, detent)
+})
+
+document.querySelector('#qr')!.innerHTML = pocket.getQRSvg({ size: 180 })`;
+
+  const controllerSnippet = `import { createPocketController } from 'web-pocket'
+
+const room = new URLSearchParams(location.search).get('pocket')!
+const controller = createPocketController({ room, mode: 'dial', detents: 24 })
+
+// Feed pointer deltas into the magnetic detent physics engine
+const ev = controller.dial.applyDelta(deltaDeg, dtMs, performance.now())
+controller.sendTurn(ev)`;
 
   return (
-    <div className="shell" data-playground-ready="true">
-      <header className="topbar">
-        <div className="brand-lockup">
-          <PocketMark size={24} color="#111110" />
-          <span className="brand-name">web-pocket</span>
-        </div>
+    <div className="page-root" data-playground-ready="true">
+      <div className="shell">
+        <header className="topbar">
+          <div className="brand-lockup">
+            <PocketMark size={24} color="#111110" />
+            <span className="brand-name">web-pocket</span>
+          </div>
 
-        <div className="segmented segmented-4" role="tablist" aria-label="Demos">
-          <div
-            className="segmented-thumb segmented-thumb-4"
-            style={{ transform: `translate3d(${demoIndex * 82}px, 0, 0)` }}
-          />
-          {DEMOS.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              role="tab"
-              aria-selected={demo === item.id}
-              className="segmented-btn"
-              data-active={demo === item.id}
-              onClick={() => switchDemo(item.id)}
-            >
-              {item.label}
-            </button>
-          ))}
-        </div>
-
-        <div className="topbar-controls">
-          <button
-            type="button"
-            className="icon-btn"
-            onClick={toggleAudio}
-            aria-label={audioOn ? 'Mute audio' : 'Unmute audio'}
-          >
-            {audioOn ? (
-              <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
-                <path
-                  d="M2.5 6.2h2.6L8.5 3.3v9.4L5.1 9.8H2.5a.7.7 0 01-.7-.7V6.9a.7.7 0 01.7-.7z"
-                  stroke="currentColor"
-                  strokeWidth="1.35"
-                  strokeLinejoin="round"
-                />
-                <path
-                  d="M11 5.6a3.5 3.5 0 010 4.8M12.9 3.9a5.9 5.9 0 010 8.2"
-                  stroke="currentColor"
-                  strokeWidth="1.35"
-                  strokeLinecap="round"
-                />
-              </svg>
-            ) : (
-              <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
-                <path
-                  d="M2.5 6.2h2.6L8.5 3.3v9.4L5.1 9.8H2.5a.7.7 0 01-.7-.7V6.9a.7.7 0 01.7-.7z"
-                  stroke="currentColor"
-                  strokeWidth="1.35"
-                  strokeLinejoin="round"
-                />
-                <path
-                  d="M11.2 6l3.3 4m0-4l-3.3 4"
-                  stroke="currentColor"
-                  strokeWidth="1.35"
-                  strokeLinecap="round"
-                />
-              </svg>
-            )}
-          </button>
-
-          <button type="button" className="pair-btn" onClick={() => setPairOpen(true)}>
-            <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
-              <rect x="2" y="2" width="4.5" height="4.5" rx="0.8" stroke="currentColor" strokeWidth="1.4" />
-              <rect x="9.5" y="2" width="4.5" height="4.5" rx="0.8" stroke="currentColor" strokeWidth="1.4" />
-              <rect x="2" y="9.5" width="4.5" height="4.5" rx="0.8" stroke="currentColor" strokeWidth="1.4" />
-              <path
-                d="M10 10h1.5v1.5H10V10zm2.5 2.5H14V14h-1.5v-1.5zm0-2.5H14v1.5h-1.5V10zM10 12.5h1.5V14H10v-1.5z"
-                fill="currentColor"
-              />
-            </svg>
-            <span>Pair</span>
-          </button>
-        </div>
-      </header>
-
-      <main className="workspace">
-        <section className="desktop-col">
-          {demo === 'keynote' && (
-            <KeynoteDemo
-              slideIndex={slideIndex}
-              laserX={laser.x}
-              laserY={laser.y}
-              laserActive={laser.active}
+          <div className="segmented segmented-4" role="tablist" aria-label="Demos">
+            <div
+              className="segmented-thumb segmented-thumb-4"
+              style={{ transform: `translate3d(${demoIndex * 82}px, 0, 0)` }}
             />
-          )}
-          {demo === 'orbit' && (
-            <Orbit3DDemo yaw={orbit.yaw} pitch={orbit.pitch} zoom={orbit.zoom} />
-          )}
-          {demo === 'turntable' && (
-            <TurntableDemo angle={deck.angle} velocity={deck.velocity} />
-          )}
-          {demo === 'throw' && <ThrowDemo cards={thrownCards} />}
-        </section>
+            {DEMOS.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                role="tab"
+                aria-selected={demo === item.id}
+                className="segmented-btn"
+                data-active={demo === item.id}
+                onClick={() => switchDemo(item.id)}
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
 
-        <aside className="phone-col" aria-label="iPhone controller">
-          <div className="iphone-shell">
-            <span className="iphone-btn-power" />
-            <span className="iphone-btn-vol-up" />
-            <span className="iphone-btn-vol-dn" />
-            <div className="iphone-bezel">
-              <div className="iphone-screen">
-                <div className="dynamic-island" />
-                <PhoneController
-                  room={room}
-                  demo={demo}
-                  slideIndex={slideIndex}
-                  orbitAngles={orbit}
-                  audio={false}
-                  pairingStage={clean ? 'scanning' : 'hidden'}
-                  pairingQrSvg={phoneQrSvg}
-                  onControllerReady={(ctrl) => {
-                    phoneCtrlRef.current = ctrl;
-                  }}
+          <div className="topbar-controls">
+            <button
+              type="button"
+              className="icon-btn"
+              onClick={toggleAudio}
+              aria-label={audioOn ? 'Mute audio' : 'Unmute audio'}
+            >
+              {audioOn ? (
+                <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
+                  <path
+                    d="M2.5 6.2h2.6L8.5 3.3v9.4L5.1 9.8H2.5a.7.7 0 01-.7-.7V6.9a.7.7 0 01.7-.7z"
+                    stroke="currentColor"
+                    strokeWidth="1.35"
+                    strokeLinejoin="round"
+                  />
+                  <path
+                    d="M11 5.6a3.5 3.5 0 010 4.8M12.9 3.9a5.9 5.9 0 010 8.2"
+                    stroke="currentColor"
+                    strokeWidth="1.35"
+                    strokeLinecap="round"
+                  />
+                </svg>
+              ) : (
+                <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
+                  <path
+                    d="M2.5 6.2h2.6L8.5 3.3v9.4L5.1 9.8H2.5a.7.7 0 01-.7-.7V6.9a.7.7 0 01.7-.7z"
+                    stroke="currentColor"
+                    strokeWidth="1.35"
+                    strokeLinejoin="round"
+                  />
+                  <path
+                    d="M11.2 6l3.3 4m0-4l-3.3 4"
+                    stroke="currentColor"
+                    strokeWidth="1.35"
+                    strokeLinecap="round"
+                  />
+                </svg>
+              )}
+            </button>
+
+            <button
+              type="button"
+              className="pair-btn"
+              data-paired={isRemotePaired}
+              onClick={() => setPairOpen(true)}
+            >
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
+                <rect x="2" y="2" width="4.5" height="4.5" rx="0.8" stroke="currentColor" strokeWidth="1.4" />
+                <rect x="9.5" y="2" width="4.5" height="4.5" rx="0.8" stroke="currentColor" strokeWidth="1.4" />
+                <rect x="2" y="9.5" width="4.5" height="4.5" rx="0.8" stroke="currentColor" strokeWidth="1.4" />
+                <path
+                  d="M10 10h1.5v1.5H10V10zm2.5 2.5H14V14h-1.5v-1.5zm0-2.5H14v1.5h-1.5V10zM10 12.5h1.5V14H10v-1.5z"
+                  fill="currentColor"
                 />
-                <div className="home-indicator" />
+              </svg>
+              <span>{isRemotePaired ? 'Paired' : 'Pair'}</span>
+            </button>
+          </div>
+        </header>
+
+        <main className="workspace">
+          <section className="desktop-col">
+            {demo === 'keynote' && (
+              <KeynoteDemo
+                slideIndex={slideIndex}
+                laserX={laser.x}
+                laserY={laser.y}
+                laserActive={laser.active}
+              />
+            )}
+            {demo === 'orbit' && (
+              <Orbit3DDemo yaw={orbit.yaw} pitch={orbit.pitch} zoom={orbit.zoom} />
+            )}
+            {demo === 'turntable' && (
+              <TurntableDemo angle={deck.angle} velocity={deck.velocity} />
+            )}
+            {demo === 'throw' && <ThrowDemo cards={thrownCards} />}
+          </section>
+
+          <aside className="phone-col" aria-label="iPhone controller">
+            <div className="iphone-shell">
+              <span className="iphone-btn-power" />
+              <span className="iphone-btn-vol-up" />
+              <span className="iphone-btn-vol-dn" />
+              <div className="iphone-bezel">
+                <div className="iphone-screen">
+                  <div className="dynamic-island" />
+                  <PhoneController
+                    room={room}
+                    demo={demo}
+                    slideIndex={slideIndex}
+                    orbitAngles={orbit}
+                    audio={false}
+                    pairingStage={clean ? 'scanning' : 'hidden'}
+                    pairingQrSvg={phoneQrSvg}
+                    onControllerReady={(ctrl) => {
+                      phoneCtrlRef.current = ctrl;
+                    }}
+                  />
+                  <div className="home-indicator" />
+                </div>
               </div>
             </div>
+          </aside>
+        </main>
+
+        {!clean && (
+          <div className="hero-strip">
+            <p className="hero-pitch">
+              One line of TypeScript turns any iPhone into a 120fps wireless haptic controller. Scan a QR — no app, no backend.
+            </p>
+            <div className="hero-actions">
+              <button
+                type="button"
+                className="install-pill"
+                onClick={() => copyText('npm i web-pocket', 'hero-npm')}
+              >
+                <span className="install-prompt">$</span>
+                <span>npm i web-pocket</span>
+                <span className="install-copy-hint">
+                  {copiedId === 'hero-npm' ? 'Copied' : 'Copy'}
+                </span>
+              </button>
+              <a href="#pair-live" className="secondary-link">
+                Test on iPhone
+              </a>
+            </div>
           </div>
-        </aside>
-      </main>
+        )}
+      </div>
+
+      {!clean && (
+        <div className="landing-body">
+          {/* Section 1: Try on your real iPhone right now */}
+          <section id="pair-live" className="landing-section pair-section">
+            <div className="pair-copy">
+              <h2 className="section-h2">Test on your iPhone</h2>
+              <p className="section-p">
+                Keep your phone on the same Wi-Fi and scan with the native Camera app. Your iPhone immediately drives the stage above and morphs whenever you switch demos.
+              </p>
+              <div className="pair-status-row">
+                <span className="pair-status-label" data-connected={isRemotePaired}>
+                  {isRemotePaired
+                    ? `Paired via ${transport === 'webrtc' ? 'WebRTC DataChannel' : 'LAN relay'}`
+                    : 'Waiting for iPhone…'}
+                </span>
+                <button
+                  type="button"
+                  className="text-action"
+                  onClick={() => copyText(pairingUrl, 'inline-url')}
+                >
+                  {copiedId === 'inline-url' ? 'Link copied' : 'Copy pairing URL'}
+                </button>
+              </div>
+              <div className="pair-url-mono">{pairingUrl}</div>
+            </div>
+
+            <div className="inline-qr-card" aria-label="Live iPhone pairing QR code">
+              <div dangerouslySetInnerHTML={{ __html: inlineQrSvg }} />
+            </div>
+          </section>
+
+          {/* Section 2: One-line integration */}
+          <section className="landing-section">
+            <div className="section-head-row">
+              <div>
+                <h2 className="section-h2">Quick start</h2>
+                <p className="section-p">
+                  Zero dependencies. Built-in QR SVG encoder, WebRTC DataChannel, magnetic detent physics, and iOS switch haptics.
+                </p>
+              </div>
+              <div className="code-tabs" role="tablist" aria-label="Code example">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={codeTab === 'host'}
+                  className="code-tab"
+                  data-active={codeTab === 'host'}
+                  onClick={() => setCodeTab('host')}
+                >
+                  Host
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={codeTab === 'controller'}
+                  className="code-tab"
+                  data-active={codeTab === 'controller'}
+                  onClick={() => setCodeTab('controller')}
+                >
+                  Controller
+                </button>
+              </div>
+            </div>
+
+            <div className="code-block">
+              <button
+                type="button"
+                className="code-copy-btn"
+                onClick={() =>
+                  copyText(codeTab === 'host' ? hostSnippet : controllerSnippet, 'snippet')
+                }
+              >
+                {copiedId === 'snippet' ? 'Copied' : 'Copy'}
+              </button>
+              <pre>
+                <code>{codeTab === 'host' ? hostSnippet : controllerSnippet}</code>
+              </pre>
+            </div>
+          </section>
+
+          {/* Section 3: Measured Specs & API */}
+          <section className="landing-section">
+            <h2 className="section-h2">Specifications</h2>
+            <div className="spec-strip">
+              <div className="spec-cell">
+                <span className="spec-val tabular">4.98 KB</span>
+                <span className="spec-key">Core runtime gzipped</span>
+              </div>
+              <div className="spec-cell">
+                <span className="spec-val tabular">20 B</span>
+                <span className="spec-key">Binary WebRTC frame</span>
+              </div>
+              <div className="spec-cell">
+                <span className="spec-val tabular">0.15 µs</span>
+                <span className="spec-key">p99 frame decode</span>
+              </div>
+              <div className="spec-cell">
+                <span className="spec-val tabular">0</span>
+                <span className="spec-key">Runtime dependencies</span>
+              </div>
+            </div>
+
+            <div className="api-list">
+              <div className="api-row">
+                <code className="api-sig">createPocket(opts?)</code>
+                <span className="api-desc">
+                  Opens a pairing room, handles WebRTC + BroadcastChannel transport, and emits typed <code>turn</code>, <code>scrub</code>, <code>tilt</code>, and <code>mode</code> events.
+                </span>
+              </div>
+              <div className="api-row">
+                <code className="api-sig">pocket.getQRSvg(opts?)</code>
+                <span className="api-desc">
+                  Renders an ISO/IEC 18004 QR code directly to an inline SVG string with zero external libraries.
+                </span>
+              </div>
+              <div className="api-row">
+                <code className="api-sig">pocket.sendHaptic(style)</code>
+                <span className="api-desc">
+                  Fires iOS Safari <code>&lt;input type="checkbox" switch&gt;</code> Taptic clicks or Android vibration on the paired phone.
+                </span>
+              </div>
+              <div className="api-row">
+                <code className="api-sig">createPocketController(opts)</code>
+                <span className="api-desc">
+                  Phone-side controller bundling <code>PocketDialEngine</code> (magnetic detents + hysteresis), <code>PocketScrubEngine</code>, and <code>PocketTiltEngine</code>.
+                </span>
+              </div>
+            </div>
+          </section>
+
+          <footer className="landing-footer">
+            <div className="footer-left">
+              <PocketMark size={18} color="#111110" />
+              <span>web-pocket</span>
+              <span className="footer-sep">·</span>
+              <span className="footer-dim">v0.1.0</span>
+              <span className="footer-sep">·</span>
+              <span className="footer-dim">MIT</span>
+            </div>
+            <div className="footer-right">
+              <button
+                type="button"
+                className="text-action"
+                onClick={() => copyText('npm i web-pocket', 'footer-npm')}
+              >
+                {copiedId === 'footer-npm' ? 'Copied npm i web-pocket' : 'npm i web-pocket'}
+              </button>
+              <button type="button" className="text-action" onClick={() => setPairOpen(true)}>
+                Pair QR
+              </button>
+            </div>
+          </footer>
+        </div>
+      )}
 
       <PairModal
         open={pairOpen}

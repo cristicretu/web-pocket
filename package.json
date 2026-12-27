@@ -2,6 +2,19 @@
   "name": "web-pocket",
   "version": "0.1.0",
   "description": "Turn any iPhone into a 120fps wireless haptic dial, trackpad, or gyroscope controller for desktop websites.",
+  "keywords": [
+    "haptics",
+    "webrtc",
+    "controller",
+    "dial",
+    "trackpad",
+    "iphone",
+    "ios",
+    "qr",
+    "taptic",
+    "wireless",
+    "typescript"
+  ],
   "type": "module",
   "license": "MIT",
   "sideEffects": false,
@@ -16,15 +29,20 @@
   },
   "files": [
     "dist/lib",
-    "README.md"
+    "README.md",
+    "LICENSE"
   ],
+  "engines": {
+    "node": ">=18"
+  },
   "scripts": {
     "dev": "vite --port 5210 --host",
+    "preview": "vite preview --port 5210 --host",
     "build": "vite build && bun run build:lib",
     "build:lib": "bun build src/lib/index.ts --outdir dist/lib --target browser --format esm --minify && tsc -p tsconfig.lib.json",
+    "prepublishOnly": "bun test && bun run build:lib",
     "test": "bun test",
-    "bench": "bun scripts/bench.ts",
-    "record": "bun record.mjs"
+    "bench": "bun scripts/bench.ts"
   },
   "dependencies": {},
   "devDependencies": {
