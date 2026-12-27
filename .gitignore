@@ -7,3 +7,10 @@ cinema/preview
 cinema/_segments
 cinema/score.wav
 nohup.out
+
+# wrangler files
+.wrangler
+.dev.vars*
+!.dev.vars.example
+.env*
+!.env.example

@@ -188,7 +188,7 @@ export function createDualTransport(
     bc.postMessage({ k: 0, r: role, a: 1 });
   }
 
-  // 2. Zero-backend public WebRTC tracker signaling (works on static GitHub Pages / Vercel / 5G!)
+  // 2. Zero-backend public WebRTC tracker signaling (works on Cloudflare Pages / static hosts / 5G!)
   const startTrackerSignaling = () => {
     if (dead || typeof WebSocket === 'undefined' || typeof RTCPeerConnection === 'undefined') return;
     const urls = opts.trackers ?? DEFAULT_TRACKERS;
