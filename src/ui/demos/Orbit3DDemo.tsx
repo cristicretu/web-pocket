@@ -9,75 +9,102 @@ export interface Orbit3DDemoProps {
 const VS_SRC = `
 attribute vec3 aPos;
 attribute vec3 aNorm;
-attribute float aAccent;
+attribute float aMat;
 uniform mat4 uMvp;
 uniform mat3 uNormalMat;
 varying vec3 vNorm;
-varying vec3 vViewPos;
-varying float vAccent;
+varying float vMat;
 void main() {
   vNorm = normalize(uNormalMat * aNorm);
-  vec4 mv = uMvp * vec4(aPos, 1.0);
-  vViewPos = aPos;
-  vAccent = aAccent;
-  gl_Position = mv;
+  vMat = aMat;
+  gl_Position = uMvp * vec4(aPos, 1.0);
 }
 `;
 
+// Real studio HDRI softbox reflections + brushed titanium PBR + Braun orange anodized inlay
 const FS_SRC = `
 precision highp float;
 varying vec3 vNorm;
-varying float vAccent;
+varying float vMat;
+
+vec3 studioEnv(vec3 R) {
+  // Architectural white photography studio with 3 overhead softboxes + warm floor bounce
+  float sky = smoothstep(-0.25, 0.85, R.y);
+  vec3 env = mix(vec3(0.42, 0.41, 0.39), vec3(0.95, 0.95, 0.94), sky);
+
+  // Overhead rectangular softbox strip #1 (top-left)
+  float sb1 = smoothstep(0.62, 0.90, dot(R, normalize(vec3(-0.42, 0.82, 0.38))));
+  // Crisp side rim softbox #2 (right)
+  float sb2 = smoothstep(0.74, 0.95, dot(R, normalize(vec3(0.84, 0.16, 0.52))));
+  // Cool back kicker #3 (top-back)
+  float sb3 = smoothstep(0.70, 0.92, dot(R, normalize(vec3(0.18, 0.65, -0.74))));
+  // Dark studio flag strip for crisp metallic contrast (crucial for realistic chrome/titanium!)
+  float flag = smoothstep(0.72, 0.93, dot(R, normalize(vec3(-0.76, -0.18, 0.62))));
+
+  env += vec3(1.18, 1.16, 1.12) * sb1 * 0.72;
+  env += vec3(1.05, 0.98, 0.92) * sb2 * 0.55;
+  env += vec3(0.92, 0.96, 1.08) * sb3 * 0.40;
+  env *= (1.0 - flag * 0.56);
+  return env;
+}
+
 void main() {
   vec3 N = normalize(vNorm);
   vec3 V = vec3(0.0, 0.0, 1.0);
+  vec3 R = reflect(-V, N);
 
-  // Braun studio 3-point softbox lighting
-  vec3 L1 = normalize(vec3(-0.48, 0.72, 0.58)); // Overhead soft key
-  vec3 L2 = normalize(vec3(0.70, -0.22, 0.68)); // Warm side fill
-  vec3 L3 = normalize(vec3(0.0, -0.85, 0.45));  // Studio floor bounce
-
+  vec3 L1 = normalize(vec3(-0.46, 0.76, 0.46));
+  vec3 L2 = normalize(vec3(0.72, -0.18, 0.66));
   float d1 = max(dot(N, L1), 0.0);
   float d2 = max(dot(N, L2), 0.0);
-  float d3 = max(dot(N, L3), 0.0);
 
   vec3 H1 = normalize(L1 + V);
-  vec3 H2 = normalize(L2 + V);
-  float spec1 = pow(max(dot(N, H1), 0.0), 42.0);
-  float spec2 = pow(max(dot(N, H2), 0.0), 18.0);
-  float fresnel = pow(1.0 - max(dot(N, V), 0.0), 2.8);
+  float specTight = pow(max(dot(N, H1), 0.0), 84.0);
+  float specBroad = pow(max(dot(N, H1), 0.0), 16.0);
+  float fresnel = pow(1.0 - max(dot(N, V), 0.0), 3.2);
 
-  // Studio brushed ceramic-titanium vs Braun signal orange ribbon
-  vec3 baseMetal = vec3(0.84, 0.84, 0.82);
-  vec3 baseOrange = vec3(1.0, 0.31, 0.0);
+  vec3 envRefl = studioEnv(R);
 
-  float a = smoothstep(0.35, 0.65, vAccent);
-  vec3 albedo = mix(baseMetal, baseOrange, a);
+  // Material 0 = Brushed Anodized Titanium, 1 = Braun Signal Orange Inlay, 2 = Dark Machined Gimbal Ring
+  float isOrange = smoothstep(0.35, 0.65, vMat) * (1.0 - smoothstep(1.35, 1.65, vMat));
+  float isRing   = smoothstep(1.35, 1.65, vMat);
 
-  // Subtle ambient occlusion + crisp directional studio shading
-  vec3 col = albedo * (0.34 + 0.62 * d1 + 0.24 * d2 + 0.14 * d3);
-  col += vec3(1.0, 0.99, 0.97) * spec1 * mix(0.52, 0.38, a);
-  col += vec3(0.95, 0.96, 1.0) * spec2 * 0.14;
-  // Crisp silhouette rim so sculpture pops off pure white background
-  col = mix(col, mix(vec3(0.18, 0.18, 0.17), vec3(0.75, 0.18, 0.0), a), fresnel * 0.42);
+  // Brushed titanium metallic surface
+  vec3 metalCol = mix(vec3(0.56, 0.56, 0.54) * (0.38 + 0.62 * d1 + 0.20 * d2), envRefl * 0.94, 0.56 + fresnel * 0.34);
+  metalCol += vec3(1.0, 0.99, 0.97) * (specTight * 0.85 + specBroad * 0.14);
 
-  // Subtle gamma polish
-  col = clamp(col, 0.0, 1.0);
+  // Anodized Braun orange ceramic-satin inlay
+  vec3 orangeCol = vec3(1.0, 0.31, 0.0) * (0.42 + 0.64 * d1 + 0.22 * d2) + envRefl * (0.14 + fresnel * 0.28);
+  orangeCol += vec3(1.0, 0.94, 0.88) * specTight * 0.55;
+
+  // Machined obsidian-titanium outer precision ring
+  vec3 ringCol = mix(vec3(0.14, 0.14, 0.135) * (0.45 + 0.65 * d1), envRefl * 0.58, 0.38 + fresnel * 0.45);
+  ringCol += vec3(1.0) * specTight * 0.9;
+
+  vec3 col = mix(metalCol, orangeCol, isOrange);
+  col = mix(col, ringCol, isRing);
+
+  // Crisp silhouette edge grounding against pure white canvas
+  col *= (1.0 - fresnel * mix(0.24, 0.08, isRing));
+
+  // Subtle ACES filmic shoulder
+  col = (col * (2.51 * col + 0.03)) / (col * (2.43 * col + 0.59) + 0.14);
+  col = pow(clamp(col, 0.0, 1.0), vec3(1.0 / 2.2));
   gl_FragColor = vec4(col, 1.0);
 }
 `;
 
-// Build smooth high-resolution (2, 3) Torus Knot + precision floating gimbal ring with analytic normals
-function buildSmoothGeometry() {
-  const pSteps = 220;
-  const qSteps = 44;
-  const R = 1.08;
-  const tubeR = 0.285;
-
+function buildSculptureGeometry() {
   const positions: number[] = [];
   const normals: number[] = [];
-  const accents: number[] = [];
+  const mats: number[] = [];
   const indices: number[] = [];
+
+  // 1. High-resolution (2, 3) Torus Knot
+  const pSteps = 220;
+  const qSteps = 44;
+  const R = 1.05;
+  const tubeR = 0.275;
 
   const knotPoint = (u: number): [number, number, number] => {
     const r = R + 0.42 * Math.cos(1.5 * u);
@@ -112,9 +139,7 @@ function buildSmoothGeometry() {
 
       positions.push(p0[0] + vnx * tubeR, p0[1] + vny * tubeR, p0[2] + vnz * tubeR);
       normals.push(vnx, vny, vnz);
-      // Sleek continuous Braun-orange precision inlaid stripe along the outer ridge
-      const stripe = Math.abs(Math.sin(v * 0.5)) < 0.14 ? 1.0 : 0.0;
-      accents.push(stripe);
+      mats.push(Math.abs(Math.sin(v * 0.5)) < 0.145 ? 1.0 : 0.0);
     }
   }
 
@@ -129,10 +154,50 @@ function buildSmoothGeometry() {
     }
   }
 
+  // 2. Precision Machined Outer Orbital Gimbal Ring (adds industrial watchmaking scale!)
+  const ringOffset = positions.length / 3;
+  const rMajor = 1.94;
+  const rMinor = 0.028;
+  const uSegs = 128;
+  const vSegs = 16;
+  const tilt = 0.58;
+  const ct = Math.cos(tilt), st = Math.sin(tilt);
+
+  for (let i = 0; i <= uSegs; i++) {
+    const u = (i / uSegs) * Math.PI * 2;
+    const cu = Math.cos(u), su = Math.sin(u);
+    for (let j = 0; j <= vSegs; j++) {
+      const v = (j / vSegs) * Math.PI * 2;
+      const cv = Math.cos(v), sv = Math.sin(v);
+      const x0 = (rMajor + rMinor * cv) * cu;
+      const y0 = (rMajor + rMinor * cv) * su;
+      const z0 = rMinor * sv;
+      const nx0 = cv * cu;
+      const ny0 = cv * su;
+      const nz0 = sv;
+
+      // Tilt ring cleanly around X axis
+      positions.push(x0, y0 * ct - z0 * st, y0 * st + z0 * ct);
+      normals.push(nx0, ny0 * ct - nz0 * st, ny0 * st + nz0 * ct);
+      mats.push(2.0);
+    }
+  }
+
+  const rStride = vSegs + 1;
+  for (let i = 0; i < uSegs; i++) {
+    for (let j = 0; j < vSegs; j++) {
+      const a = ringOffset + i * rStride + j;
+      const b = ringOffset + (i + 1) * rStride + j;
+      const c = ringOffset + (i + 1) * rStride + j + 1;
+      const d = ringOffset + i * rStride + j + 1;
+      indices.push(a, b, c, a, c, d);
+    }
+  }
+
   return {
     positions: new Float32Array(positions),
     normals: new Float32Array(normals),
-    accents: new Float32Array(accents),
+    mats: new Float32Array(mats),
     indices: new Uint16Array(indices),
   };
 }
@@ -162,7 +227,7 @@ function mat4Mul(a: Float32Array, b: Float32Array): Float32Array {
   return o;
 }
 
-const GEO = buildSmoothGeometry();
+const GEO = buildSculptureGeometry();
 
 export const Orbit3DDemo: React.FC<Orbit3DDemoProps> = ({ yaw, pitch, zoom }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -200,7 +265,7 @@ export const Orbit3DDemo: React.FC<Orbit3DDemoProps> = ({ yaw, pitch, zoom }) =>
 
     const b1 = bindAttr('aPos', GEO.positions, 3);
     const b2 = bindAttr('aNorm', GEO.normals, 3);
-    const b3 = bindAttr('aAccent', GEO.accents, 1);
+    const b3 = bindAttr('aMat', GEO.mats, 1);
 
     const idxBuf = gl.createBuffer();
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, idxBuf);
@@ -230,7 +295,6 @@ export const Orbit3DDemo: React.FC<Orbit3DDemoProps> = ({ yaw, pitch, zoom }) =>
       const cy = Math.cos(yA), sy = Math.sin(yA);
       const cp = Math.cos(pA), sp = Math.sin(pA);
 
-      // Rotation matrix R = Rx(pitch) * Ry(yaw)
       const r00 = cy,      r01 = 0,  r02 = sy;
       const r10 = sp * sy, r11 = cp, r12 = -sp * cy;
       const r20 = -cp * sy, r21 = sp, r22 = cp * cy;
@@ -239,7 +303,7 @@ export const Orbit3DDemo: React.FC<Orbit3DDemoProps> = ({ yaw, pitch, zoom }) =>
         r00, r10, r20, 0,
         r01, r11, r21, 0,
         r02, r12, r22, 0,
-        0,   0.04, -6.15 / zm, 1,
+        0,   0.04, -6.55 / zm, 1,
       ]);
       const proj = mat4Perspective((40 * Math.PI) / 180, w / h, 0.1, 30);
       const mvp = mat4Mul(proj, mv);

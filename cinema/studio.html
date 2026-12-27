@@ -1,0 +1,680 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=2560, initial-scale=1" />
+<title>web-pocket Cinema Studio</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 2560px; height: 1440px; overflow: hidden;
+    background: #dcd9d2;
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Inter", system-ui, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  #gl { position: fixed; inset: 0; width: 2560px; height: 1440px; display: block; }
+  #endcard {
+    position: fixed; inset: 0; z-index: 5; pointer-events: none;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    opacity: 0;
+  }
+  #end-mark {
+    width: 144px; height: 144px; margin-bottom: 34px;
+    filter: drop-shadow(0 0 42px rgba(255, 79, 0, 0.34));
+  }
+  #end-title {
+    font-size: 98px; font-weight: 600; letter-spacing: -0.045em; line-height: 1;
+    color: #F6F5F2; opacity: 0; transform: translateY(14px);
+  }
+  #end-sub {
+    margin-top: 22px; font-size: 28px; font-weight: 400; letter-spacing: 0.01em;
+    font-family: "JetBrains Mono", "SF Mono", ui-monospace, monospace;
+    color: rgba(242, 238, 232, 0.64); opacity: 0; transform: translateY(10px);
+  }
+</style>
+</head>
+<body>
+<canvas id="gl" width="2560" height="1440"></canvas>
+
+<div id="endcard">
+  <svg id="end-mark" viewBox="0 0 120 120" xmlns="http://www.w3.org/2000/svg">
+    <circle id="end-ring" cx="60" cy="60" r="44" fill="none" stroke="rgba(255,255,255,0.22)"
+      stroke-width="2" stroke-dasharray="277" stroke-dashoffset="277" />
+    <circle id="end-arc" cx="60" cy="60" r="44" fill="none" stroke="#ff4f00"
+      stroke-linecap="round" stroke-width="5.5" stroke-dasharray="277" stroke-dashoffset="277"
+      transform="rotate(-90 60 60)" />
+    <line id="end-needle" x1="60" y1="22" x2="60" y2="34" stroke="#ff4f00" stroke-width="4" stroke-linecap="round" opacity="0" />
+    <circle cx="60" cy="60" r="6" fill="#F6F5F2" />
+  </svg>
+  <div id="end-title">web-pocket</div>
+  <div id="end-sub">npm i web-pocket</div>
+</div>
+
+<script type="module">
+import * as THREE from '/node_modules/three/build/three.module.js';
+
+const W = 2560, H = 1440, FPS = 60;
+const NEAR = 0.05, FAR = 32.0;
+
+// World layout of the two physical glass displays resting above the sunlit studio stone table
+const DESK_W = 4.0, DESK_H = 2.50;
+const DESK_X = -0.66, DESK_Z = 0.0;
+
+const PHONE_W = 1.14, PHONE_H = 2.40;
+const PHONE_X = 2.12, PHONE_Z = 0.10;
+const PHONE_ROT_Y = -0.055; // Subtle natural wrist placement angle
+
+const clamp = (x, a = 0, b = 1) => Math.max(a, Math.min(b, x));
+const lerp = (a, b, t) => a + (b - a) * t;
+const smooth = (x) => { const t = clamp(x); return t * t * (3 - 2 * t); };
+const easeOutCubic = (x) => 1 - Math.pow(1 - clamp(x), 3);
+const easeOutExpo = (x) => clamp(x) >= 1 ? 1 : 1 - Math.pow(2, -10 * clamp(x));
+const easeInOutCubic = (x) => { const t = clamp(x); return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2; };
+const range = (t, a, b) => clamp((t - a) / Math.max(1e-5, b - a));
+const pad4 = (n) => String(Math.max(0, Math.floor(n))).padStart(4, '0');
+
+const meta = await (await fetch('/cinema/captures/meta.json')).json();
+const PULSE_TIMES = meta.pulseTimes || [];
+const CAPTURE_END_FRAME = meta.captureEndFrame || 873;
+
+// ── WebGL2 HDR Renderer + Float Depth Target ─────────────────────────────────
+const canvas = document.getElementById('gl');
+const renderer = new THREE.WebGLRenderer({
+  canvas, antialias: false, powerPreference: 'high-performance', preserveDrawingBuffer: true,
+});
+renderer.setSize(W, H, false);
+renderer.setPixelRatio(1);
+renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
+
+const depthTex = new THREE.DepthTexture(W, H);
+depthTex.type = THREE.FloatType;
+
+const sceneRT = new THREE.WebGLRenderTarget(W, H, {
+  minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter,
+  format: THREE.RGBAFormat, type: THREE.HalfFloatType,
+  depthBuffer: true, depthTexture: depthTex,
+});
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0xD8D5CE);
+const camera = new THREE.PerspectiveCamera(30, W / H, NEAR, FAR);
+
+// ── 1. Infinite Sunlit Architectural Stone / Matte White Studio Table ────────
+const surfaceMat = new THREE.ShaderMaterial({
+  uniforms: {
+    uKeyPos: { value: new THREE.Vector3(-1.4, 3.6, 1.4) },
+    uDaylight: { value: 1.0 },
+    uDevicesAlpha: { value: 1.0 },
+    uTime: { value: 0.0 },
+  },
+  vertexShader: `
+    varying vec3 vWorldPos;
+    void main() {
+      vec4 wp = modelMatrix * vec4(position, 1.0);
+      vWorldPos = wp.xyz;
+      gl_Position = projectionMatrix * viewMatrix * wp;
+    }
+  `,
+  fragmentShader: `
+    uniform vec3 uKeyPos; uniform float uDaylight; uniform float uDevicesAlpha; uniform float uTime;
+    varying vec3 vWorldPos;
+
+    float sdRoundBox(vec2 p, vec2 b, float r) {
+      vec2 q = abs(p) - b + r;
+      return min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - r;
+    }
+
+    void main() {
+      vec3 toLight = uKeyPos - vWorldPos;
+      float d2 = dot(toLight, toLight);
+      float key = 1.85 / (1.0 + d2 * 0.09);
+
+      // Warm sunlit architectural plaster / travertine white table
+      vec3 lightTable = vec3(0.84, 0.83, 0.805) * (0.76 + key * 0.26);
+      // Soft diagonal sunlit architectural window-blind gobo beams drifting slowly!
+      float goboCoord = vWorldPos.x * 0.88 + vWorldPos.z * 0.72 - uTime * 0.075;
+      float sunBeam = smoothstep(-0.42, 0.46, sin(goboCoord * 1.95));
+      lightTable *= mix(0.84, 1.06, sunBeam);
+
+      vec3 darkTable = vec3(0.012, 0.012, 0.014) * (0.5 + key * 0.65);
+      vec3 col = mix(darkTable, lightTable, uDaylight);
+
+      // Physical contact shadows beneath Desktop plane & tilted 3D iPhone
+      float dDesk = sdRoundBox(vWorldPos.xz - vec2(${DESK_X.toFixed(3)}, ${DESK_Z.toFixed(3)}), vec2(${(DESK_W * 0.5).toFixed(3)}, ${(DESK_H * 0.5).toFixed(3)}), 0.14);
+      float shDesk = exp(-max(0.0, dDesk) * 5.2) * 0.34 + exp(-max(0.0, dDesk) * 1.9) * 0.12;
+
+      vec2 pp = vWorldPos.xz - vec2(${PHONE_X.toFixed(3)}, ${PHONE_Z.toFixed(3)});
+      float ca = cos(${(-PHONE_ROT_Y).toFixed(4)}), sa = sin(${(-PHONE_ROT_Y).toFixed(4)});
+      vec2 pr = vec2(pp.x * ca - pp.y * sa, pp.x * sa + pp.y * ca);
+      float dPhone = sdRoundBox(pr, vec2(${(PHONE_W * 0.52).toFixed(3)}, ${(PHONE_H * 0.51).toFixed(3)}), 0.22);
+      float shPhone = exp(-max(0.0, dPhone) * 6.0) * 0.42 + exp(-max(0.0, dPhone) * 2.1) * 0.16;
+
+      float totalShadow = clamp((shDesk + shPhone) * uDevicesAlpha, 0.0, 0.65);
+      col *= (1.0 - totalShadow * mix(0.7, 0.52, uDaylight));
+
+      gl_FragColor = vec4(col, 1.0);
+    }
+  `,
+});
+const tablePlane = new THREE.Mesh(new THREE.PlaneGeometry(44, 44), surfaceMat);
+tablePlane.rotation.x = -Math.PI / 2;
+scene.add(tablePlane);
+
+// ── 2. Shared Physical OLED Glass Display Shader (Macro Subpixels + Gobo + Specular)
+function createDisplayMaterial(aspect, radius, subGridX, subGridY, isPhone) {
+  const tex = new THREE.Texture();
+  tex.colorSpace = THREE.LinearSRGBColorSpace;
+  tex.minFilter = THREE.LinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.generateMipmaps = false;
+
+  const mat = new THREE.ShaderMaterial({
+    uniforms: {
+      uTex: { value: tex },
+      uSubpixelStrength: { value: 0.0 },
+      uSubpixelGrid: { value: new THREE.Vector2(subGridX, subGridY) },
+      uKeyPos: { value: new THREE.Vector3(-1.4, 3.6, 1.4) },
+      uOpacity: { value: 1.0 },
+      uDaylight: { value: 1.0 },
+      uTime: { value: 0.0 },
+      uPulseGlow: { value: 0.0 },
+    },
+    vertexShader: `
+      varying vec2 vUv; varying vec3 vWorldPos;
+      void main() {
+        vUv = uv;
+        vec4 wp = modelMatrix * vec4(position, 1.0);
+        vWorldPos = wp.xyz;
+        gl_Position = projectionMatrix * viewMatrix * wp;
+      }
+    `,
+    fragmentShader: `
+      uniform sampler2D uTex; uniform float uSubpixelStrength; uniform vec2 uSubpixelGrid;
+      uniform vec3 uKeyPos; uniform float uOpacity; uniform float uDaylight; uniform float uTime; uniform float uPulseGlow;
+      varying vec2 vUv; varying vec3 vWorldPos;
+
+      vec3 srgbToLinear(vec3 c) { return pow(max(c, vec3(0.0)), vec3(2.2)); }
+      float sdRoundBox(vec2 p, vec2 b, float r) {
+        vec2 q = abs(p) - b + r;
+        return min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - r;
+      }
+
+      void main() {
+        vec2 p = (vUv - 0.5) * vec2(${aspect.toFixed(4)}, 1.0);
+        float dEdge = sdRoundBox(p, vec2(${(aspect * 0.5).toFixed(4)}, 0.5), ${radius.toFixed(4)});
+        float winMask = 1.0 - smoothstep(-0.0022, 0.0022, dEdge);
+        if (winMask < 0.002) discard;
+
+        vec3 raw = srgbToLinear(texture2D(uTex, vUv).rgb);
+
+        // Anti-aliased Macro RGB OLED Subpixel Phosphor Texture on tight close-ups!
+        vec2 cellUv = fract(vUv * uSubpixelGrid);
+        float gapY = smoothstep(0.04, 0.14, cellUv.y) * (1.0 - smoothstep(0.86, 0.96, cellUv.y));
+        float rBar = smoothstep(0.03, 0.09, cellUv.x) * (1.0 - smoothstep(0.25, 0.31, cellUv.x));
+        float gBar = smoothstep(0.36, 0.42, cellUv.x) * (1.0 - smoothstep(0.58, 0.64, cellUv.x));
+        float bBar = smoothstep(0.69, 0.75, cellUv.x) * (1.0 - smoothstep(0.91, 0.97, cellUv.x));
+        vec3 phosphor = (raw * 2.35 + vec3(0.005)) * vec3(rBar, gBar, bBar) * gapY;
+        vec2 pxRate = fwidth(vUv * uSubpixelGrid);
+        float spMix = uSubpixelStrength * (1.0 - smoothstep(0.24, 0.62, max(pxRate.x, pxRate.y)));
+        vec3 col = mix(raw, phosphor, spMix);
+
+        // Subtle sunlit window-blind gobo wash across glass screen
+        float gobo = vWorldPos.x * 0.88 + vWorldPos.z * 0.72 - uTime * 0.075;
+        float shade = mix(0.95, 1.03, smoothstep(-0.35, 0.42, sin(gobo * 1.95)));
+        col *= mix(1.0, shade, uDaylight * 0.85);
+
+        // Crisp machined edge bevel + realistic overhead glass reflection
+        vec3 toLight = normalize(uKeyPos - vWorldPos);
+        vec3 toCam = normalize(cameraPosition - vWorldPos);
+        float spec = pow(max(0.0, normalize(toLight + toCam).y), 46.0) * 0.075 * (1.0 - spMix * 0.6);
+        float rim = exp(-abs(dEdge) * ${isPhone ? '280.0' : '380.0'}) * ${isPhone ? '0.16' : '0.07'};
+
+        // Subtle Braun orange edge pulse when a WebRTC packet lands
+        float pulseRim = exp(-abs(dEdge) * 140.0) * uPulseGlow * 0.55;
+
+        col = col + vec3(0.95, 0.94, 0.92) * (spec + rim) + vec3(1.0, 0.31, 0.0) * pulseRim;
+        gl_FragColor = vec4(col, winMask * uOpacity);
+      }
+    `,
+    transparent: true,
+  });
+
+  return { mat, tex };
+}
+
+// Desktop Display Plane (16:10 pure borderless OLED glass resting at y = 0.012)
+const deskDisplay = createDisplayMaterial(DESK_W / DESK_H, 0.036, 960.0, 600.0, false);
+const deskMesh = new THREE.Mesh(new THREE.PlaneGeometry(DESK_W, DESK_H), deskDisplay.mat);
+deskMesh.rotation.x = -Math.PI / 2;
+deskMesh.position.set(DESK_X, 0.014, DESK_Z);
+scene.add(deskMesh);
+
+// Physical 3D Titanium iPhone 16 Pro Assembly (Machined outer titanium body + dark bezel + OLED glass)
+const phoneGroup = new THREE.Group();
+phoneGroup.position.set(PHONE_X, 0.0, PHONE_Z);
+phoneGroup.rotation.y = PHONE_ROT_Y;
+scene.add(phoneGroup);
+
+function makeRoundedRectShape(w, h, r) {
+  const s = new THREE.Shape();
+  const x = -w / 2, y = -h / 2;
+  s.moveTo(x + r, y);
+  s.lineTo(x + w - r, y);
+  s.quadraticCurveTo(x + w, y, x + w, y + r);
+  s.lineTo(x + w, y + h - r);
+  s.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+  s.lineTo(x + r, y + h);
+  s.quadraticCurveTo(x, y + h, x, y + h - r);
+  s.lineTo(x, y + r);
+  s.quadraticCurveTo(x, y, x + r, y);
+  return s;
+}
+
+// Brushed Natural Titanium extruded chassis
+const bodyGeo = new THREE.ExtrudeGeometry(makeRoundedRectShape(PHONE_W + 0.09, PHONE_H + 0.09, 0.21), {
+  depth: 0.068, bevelEnabled: true, bevelThickness: 0.012, bevelSize: 0.012, bevelSegments: 5, curveSegments: 24,
+});
+bodyGeo.rotateX(-Math.PI / 2);
+const bodyMat = new THREE.MeshStandardMaterial({
+  color: 0xD9D8D2, metalness: 0.42, roughness: 0.34,
+});
+const phoneBody = new THREE.Mesh(bodyGeo, bodyMat);
+phoneBody.position.y = 0.012;
+phoneGroup.add(phoneBody);
+
+// Thin obsidian glass bezel sitting flush on top of titanium shell
+const bezelGeo = new THREE.ShapeGeometry(makeRoundedRectShape(PHONE_W + 0.036, PHONE_H + 0.036, 0.175), 24);
+bezelGeo.rotateX(-Math.PI / 2);
+const bezelMat = new THREE.MeshBasicMaterial({ color: 0x111110, transparent: true, opacity: 1.0 });
+const phoneBezel = new THREE.Mesh(bezelGeo, bezelMat);
+phoneBezel.position.y = 0.093;
+phoneGroup.add(phoneBezel);
+
+// Real OLED iPhone Screen Plane
+const phoneDisplay = createDisplayMaterial(PHONE_W / PHONE_H, 0.072, 360.0, 756.0, true);
+const phoneScreen = new THREE.Mesh(new THREE.PlaneGeometry(PHONE_W, PHONE_H), phoneDisplay.mat);
+phoneScreen.rotation.x = -Math.PI / 2;
+phoneScreen.position.y = 0.0955;
+phoneGroup.add(phoneScreen);
+
+// Studio key lights for titanium chassis bevels
+const ambLight = new THREE.AmbientLight(0xFFFDF8, 1.35);
+scene.add(ambLight);
+const keyLight = new THREE.DirectionalLight(0xFFF9EE, 1.65);
+keyLight.position.set(-2.5, 5.2, 2.8);
+scene.add(keyLight);
+const rimLight = new THREE.DirectionalLight(0xE8EEFF, 0.75);
+rimLight.position.set(3.5, 2.2, -2.5);
+scene.add(rimLight);
+
+// ── 3. Luminous 3D Parabolic Braun-Orange WebRTC Signal Arc ──────────────────
+const arcStart = new THREE.Vector3(PHONE_X - PHONE_W * 0.49, 0.11, PHONE_Z - 0.10);
+const arcEnd   = new THREE.Vector3(DESK_X + DESK_W * 0.49, 0.03, DESK_Z + 0.04);
+const arcMid   = new THREE.Vector3(lerp(arcStart.x, arcEnd.x, 0.48), 0.64, lerp(arcStart.z, arcEnd.z, 0.5) - 0.12);
+const arcCurve = new THREE.QuadraticBezierCurve3(arcStart, arcMid, arcEnd);
+
+const arcMat = new THREE.ShaderMaterial({
+  uniforms: {
+    uProgress: { value: 0.0 },
+    uTime: { value: 0.0 },
+    uOpacity: { value: 0.0 },
+    uPulsePos1: { value: -1.0 },
+    uPulsePos2: { value: -1.0 },
+    uPulsePos3: { value: -1.0 },
+  },
+  vertexShader: `varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+  fragmentShader: `
+    uniform float uProgress; uniform float uTime; uniform float uOpacity;
+    uniform float uPulsePos1; uniform float uPulsePos2; uniform float uPulsePos3;
+    varying vec2 vUv;
+
+    float packet(float u, float p) {
+      if (p < 0.0 || p > 1.15) return 0.0;
+      float d = u - p;
+      return exp(-d * d * 150.0) * smoothstep(1.15, 0.90, p) * smoothstep(-0.02, 0.06, p);
+    }
+
+    void main() {
+      if (vUv.x > uProgress) discard;
+      float head = exp(-pow((uProgress - vUv.x) * 14.0, 2.0)) * smoothstep(1.0, 0.85, uProgress);
+      float pk = packet(vUv.x, uPulsePos1) + packet(vUv.x, uPulsePos2) + packet(vUv.x, uPulsePos3);
+      float endFade = smoothstep(0.0, 0.035, vUv.x) * smoothstep(1.0, 0.96, vUv.x);
+      float core = pow(sin(vUv.y * 3.14159), 1.15);
+
+      vec3 deepOrange = vec3(0.95, 0.18, 0.0);
+      vec3 brightCore = vec3(1.0, 0.52, 0.12);
+      vec3 col = mix(deepOrange, brightCore, clamp(pk * 0.85 + head * 0.9, 0.0, 1.0)) * (0.9 + pk * 1.4 + head * 1.8);
+      float alpha = clamp((0.42 + pk * 0.65 + head * 0.72) * endFade * core, 0.0, 1.0) * uOpacity;
+      if (alpha < 0.004) discard;
+      gl_FragColor = vec4(col, alpha);
+    }
+  `,
+  transparent: true,
+  depthWrite: false,
+  blending: THREE.NormalBlending,
+});
+const arcMesh = new THREE.Mesh(new THREE.TubeGeometry(arcCurve, 64, 0.015, 10, false), arcMat);
+scene.add(arcMesh);
+
+// ── 4. Pass 2: 48-Tap Golden-Angle Optical Bokeh DOF + Halation + 35mm Grain ─
+const postScene = new THREE.Scene();
+const postCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+const postMat = new THREE.ShaderMaterial({
+  uniforms: {
+    tColor: { value: sceneRT.texture }, tDepth: { value: depthTex },
+    uRes: { value: new THREE.Vector2(W, H) }, uNear: { value: NEAR }, uFar: { value: FAR },
+    uFocusDist: { value: 3.0 }, uFocusRange: { value: 1.0 }, uMaxBlur: { value: 13.0 },
+    uBloom: { value: 0.16 }, uExposure: { value: 1.06 }, uVignette: { value: 0.18 },
+    uGrain: { value: 0.015 }, uEndGlow: { value: 0.0 }, uTime: { value: 0.0 }, uFade: { value: 1.0 },
+  },
+  vertexShader: `varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }`,
+  fragmentShader: `
+    uniform sampler2D tColor; uniform sampler2D tDepth; uniform vec2 uRes;
+    uniform float uNear; uniform float uFar; uniform float uFocusDist; uniform float uFocusRange;
+    uniform float uMaxBlur; uniform float uBloom; uniform float uExposure; uniform float uVignette;
+    uniform float uGrain; uniform float uEndGlow; uniform float uTime; uniform float uFade;
+    varying vec2 vUv;
+
+    float linearDepth(float d) {
+      float z = d * 2.0 - 1.0;
+      return (2.0 * uNear * uFar) / (uFar + uNear - z * (uFar - uNear));
+    }
+    float getCoC(vec2 uv) {
+      return clamp((linearDepth(texture2D(tDepth, uv).r) - uFocusDist) / max(0.06, uFocusRange), -1.0, 1.0);
+    }
+    float hash12(vec2 p) {
+      vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+      p3 += dot(p3, p3.yzx + 33.33);
+      return fract((p3.x + p3.y) * p3.z);
+    }
+    vec3 filmicTone(vec3 x) {
+      x *= uExposure;
+      return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
+    }
+
+    void main() {
+      vec2 texel = 1.0 / uRes;
+      float centerCoC = getCoC(vUv);
+      float blurPx = abs(centerCoC) * uMaxBlur;
+
+      vec3 accum = texture2D(tColor, vUv).rgb;
+      float wSum = 1.0;
+      const int TAPS = 48;
+      const float GOLDEN = 2.39996323;
+      float jitter = hash12(gl_FragCoord.xy + fract(uTime * 11.17) * 71.0) * 6.2831853;
+
+      if (blurPx > 0.30) {
+        for (int i = 1; i <= TAPS; i++) {
+          float fi = float(i);
+          float r = sqrt((fi - 0.5) / float(TAPS)) * blurPx;
+          float ang = fi * GOLDEN + jitter;
+          vec2 suv = clamp(vUv + vec2(cos(ang), sin(ang)) * r * texel, vec2(0.001), vec2(0.999));
+          float sCoC = getCoC(suv);
+          float w = (sCoC < centerCoC) ? clamp(abs(sCoC) * 2.2, 0.14, 1.0) : 1.0;
+          vec3 sCol = texture2D(tColor, suv).rgb;
+          w *= (1.0 + smoothstep(0.55, 1.6, dot(sCol, vec3(0.299, 0.587, 0.114))) * 0.9);
+          accum += sCol * w; wSum += w;
+        }
+      }
+      vec3 col = accum / wSum;
+
+      // Subtle dual-radius halation blooming the Braun-orange laser & 3D WebRTC arc
+      vec3 bloom = vec3(0.0);
+      for (int i = 0; i < 12; i++) {
+        float ang = float(i) * 0.5235988;
+        vec3 b1 = max(vec3(0.0), texture2D(tColor, clamp(vUv + vec2(cos(ang), sin(ang)) * texel * 13.0, 0.0, 1.0)).rgb - vec3(0.72));
+        vec3 b2 = max(vec3(0.0), texture2D(tColor, clamp(vUv + vec2(cos(ang + 0.26), sin(ang + 0.26)) * texel * 30.0, 0.0, 1.0)).rgb - vec3(0.78));
+        bloom += b1 * 0.65 + b2 * 0.35;
+      }
+      col += (bloom / 12.0) * uBloom;
+
+      // Restrained studio warmth behind the obsidian end-card emblem
+      if (uEndGlow > 0.001) {
+        vec2 d = (vUv - vec2(0.5, 0.46)) * vec2(1.65, 1.15);
+        float aura = exp(-dot(d, d) * 6.8) * uEndGlow;
+        vec3 glowCol = mix(vec3(0.08, 0.03, 0.015), vec3(0.72, 0.20, 0.02), smoothstep(0.45, 0.05, length(d)));
+        col += glowCol * aura * 0.11;
+      }
+
+      col = pow(filmicTone(col), vec3(1.0 / 2.2));
+      float vig = 1.0 - smoothstep(0.42, 1.18, length((vUv - 0.5) * vec2(1.14, 1.0))) * uVignette;
+      col *= vig;
+      float g = (hash12(gl_FragCoord.xy + fract(uTime * 17.31) * 100.0) - 0.5) * uGrain;
+      gl_FragColor = vec4(clamp(col + vec3(g), 0.0, 1.0) * uFade, 1.0);
+    }
+  `,
+});
+postScene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), postMat));
+
+// ── Bounded LRU Texture Loader for Both Real App Streams ─────────────────────
+const bmpCache = new Map();
+let curDeskUrl = '', curPhoneUrl = '';
+
+async function loadTex(url, targetTex, isPhone) {
+  if (!url || (isPhone ? url === curPhoneUrl : url === curDeskUrl)) return;
+  let bmp = bmpCache.get(url);
+  if (!bmp) {
+    const res = await fetch(url);
+    bmp = await createImageBitmap(await res.blob(), { imageOrientation: 'flipY' });
+    bmpCache.set(url, bmp);
+    if (bmpCache.size > 24) {
+      const k = bmpCache.keys().next().value;
+      const old = bmpCache.get(k);
+      if (old?.close) old.close();
+      bmpCache.delete(k);
+    }
+  }
+  targetTex.image = bmp;
+  targetTex.needsUpdate = true;
+  if (isPhone) curPhoneUrl = url;
+  else curDeskUrl = url;
+}
+
+function setFilmCamera(fx, fy, fz, dist, elevDeg, azimDeg, rollDeg, fovDeg) {
+  const elev = THREE.MathUtils.degToRad(elevDeg);
+  const azim = THREE.MathUtils.degToRad(azimDeg);
+  camera.fov = fovDeg;
+  camera.updateProjectionMatrix();
+  camera.position.set(
+    fx + dist * Math.cos(elev) * Math.sin(azim),
+    fy + dist * Math.sin(elev),
+    fz + dist * Math.cos(elev) * Math.cos(azim)
+  );
+  camera.up.set(0, 1, 0);
+  camera.lookAt(fx, fy, fz);
+  if (Math.abs(rollDeg) > 0.001) camera.rotateZ(THREE.MathUtils.degToRad(rollDeg));
+  return dist;
+}
+
+const elEnd = document.getElementById('endcard');
+const elEndRing = document.getElementById('end-ring');
+const elEndArc = document.getElementById('end-arc');
+const elEndNeedle = document.getElementById('end-needle');
+const elEndTitle = document.getElementById('end-title');
+const elEndSub = document.getElementById('end-sub');
+
+// ── Per-Frame Deterministic Cinema Renderer ──────────────────────────────────
+window.__renderFrame = async (f) => {
+  const t = f / FPS;
+  // Quantize to captured 30fps even frame indices (0, 2, 4, ..., CAPTURE_END_FRAME)
+  const capF = Math.min(CAPTURE_END_FRAME - (CAPTURE_END_FRAME % 2), Math.floor(f / 2) * 2);
+  await Promise.all([
+    loadTex(`/cinema/captures/desktop/f-${pad4(capF)}.jpg`, deskDisplay.tex, false),
+    loadTex(`/cinema/captures/phone/f-${pad4(capF)}.jpg`, phoneDisplay.tex, true),
+  ]);
+
+  let fx = 0.08, fy = 0.02, fz = 0.0, dist = 5.4, elev = 46, azim = 0, roll = 0, fov = 30;
+  let focusDistOverride = null;
+  let focusRange = 1.45, maxBlur = 11.5, bloom = 0.12, exposure = 0.93, vignette = 0.14, fade = 1.0;
+  let subpixel = 0.0, daylight = 1.0, devicesAlpha = 1.0, endGlow = 0.0;
+
+  elEnd.style.opacity = '0';
+
+  if (t < 2.2) {
+    // SHOT 1: Tight Macro Overhead on iPhone QR -> Rack Focus Pull across to full Keynote Slide 1!
+    const p = easeInOutCubic(range(t, 0.66, 2.15));
+    fx = lerp(PHONE_X - 0.10, 0.12, p);
+    fz = lerp(PHONE_Z + 0.04, 0.0, p);
+    dist = lerp(2.25, 5.45, p);
+    elev = lerp(42, 48, p);
+    azim = lerp(16, -12, p);
+    roll = lerp(4.0, -2.8, p);
+    fov = lerp(28, 31, p);
+    focusRange = lerp(0.58, 1.75, p);
+    maxBlur = lerp(14.5, 9.5, p);
+    subpixel = lerp(0.28, 0.03, p);
+  } else if (t < 5.4) {
+    // SHOT 2: Sweeping Anamorphic Dolly keeping full Keynote Slide (4.9 · 120 · 0) + iPhone cleanly framed!
+    const p = range(t, 2.2, 5.4);
+    fx = lerp(0.12, 0.04, easeInOutCubic(p));
+    fz = lerp(0.0, -0.04, p);
+    dist = lerp(5.45, 5.25, smooth(p));
+    elev = lerp(48, 39, easeInOutCubic(p));
+    azim = lerp(-12, 12, easeInOutCubic(p));
+    roll = lerp(-2.8, 2.4, easeInOutCubic(p));
+    fov = 31;
+    focusRange = 1.75;
+    maxBlur = 10.0;
+  } else if (t < 9.0) {
+    // SHOT 3: Rising Crane Orbit over Studio-HDRI WebGL 3D Sculpture + Ceramic Trackball!
+    const p = range(t, 5.4, 9.0);
+    fx = lerp(0.12, 0.06, easeInOutCubic(p));
+    fz = lerp(0.04, -0.02, p);
+    dist = lerp(5.35, 5.65, easeInOutCubic(p));
+    elev = lerp(41, 56, easeInOutCubic(p));
+    azim = lerp(13, -15, easeInOutCubic(p));
+    roll = lerp(2.6, -3.2, easeInOutCubic(p));
+    fov = 31;
+    focusRange = 1.85;
+    maxBlur = 9.5;
+  } else if (t < 12.6) {
+    // SHOT 4: Intimate Macro Sweep showing full Braun Turntable + VU Meter + 24-Detent iPhone Dial!
+    const p = range(t, 9.0, 12.6);
+    const sweep = easeInOutCubic(p);
+    fx = lerp(0.45, -0.10, sweep);
+    fz = lerp(0.08, 0.02, sweep);
+    dist = lerp(4.75, 4.95, Math.sin(p * Math.PI));
+    elev = lerp(38, 48, sweep);
+    azim = lerp(14, -10, sweep);
+    roll = lerp(3.2, -2.0, sweep);
+    fov = 31;
+    focusRange = 1.35;
+    maxBlur = 11.5;
+    subpixel = lerp(0.18, 0.06, sweep);
+  } else if (t < 14.35) {
+    // SHOT 5A: Sunlit Architectural Pull-Back over 2.35x Optical Glass Loupe -> Twilight Dim
+    const p = range(t, 12.6, 14.35);
+    const dim = easeInOutCubic(range(t, 13.75, 14.35));
+    fx = lerp(0.10, 0.14, p);
+    fz = 0.0;
+    dist = lerp(5.35, 5.85, easeOutCubic(p)) + dim * 0.5;
+    elev = lerp(52, 60, p);
+    azim = lerp(-9, 2, easeOutCubic(p));
+    roll = lerp(-2.2, 0.0, p);
+    fov = 31;
+    daylight = 1.0 - dim;
+    devicesAlpha = 1.0 - dim;
+    bloom = lerp(0.12, 0.24, dim);
+    vignette = lerp(0.14, 0.36, dim);
+    focusRange = 2.0;
+    maxBlur = 8.0;
+  } else {
+    // SHOT 5B: Museum-Grade Obsidian Cinema End Card (animated 24-tick dial emblem + npm i web-pocket)
+    daylight = 0.0;
+    devicesAlpha = 0.0;
+    dist = 5.4; elev = 58; azim = 0; roll = 0; fov = 30;
+    exposure = 1.02; vignette = 0.42; bloom = 0.18;
+
+    const pIn = range(t, 14.35, 15.85);
+    const exhale = 1.0 - easeInOutCubic(range(t, 15.65, 16.0));
+    endGlow = smooth(range(t, 14.35, 14.95)) * exhale;
+    elEnd.style.opacity = (smooth(range(t, 14.35, 14.68)) * exhale).toFixed(3);
+
+    const drawRing = easeOutCubic(range(t, 14.38, 15.15));
+    const drawArc = easeOutCubic(range(t, 14.48, 15.32));
+    elEndRing.setAttribute('stroke-dashoffset', String(Math.round(277 * (1 - drawRing))));
+    elEndArc.setAttribute('stroke-dashoffset', String(Math.round(277 * (1 - drawArc * 0.72))));
+    elEndNeedle.setAttribute('opacity', easeOutCubic(range(t, 14.75, 15.1)).toFixed(3));
+
+    const titleIn = easeOutCubic(range(t, 14.55, 15.15));
+    elEndTitle.style.opacity = titleIn.toFixed(3);
+    elEndTitle.style.transform = `translateY(${((1 - titleIn) * 14).toFixed(1)}px)`;
+
+    const subIn = easeOutCubic(range(t, 14.8, 15.35));
+    elEndSub.style.opacity = subIn.toFixed(3);
+    elEndSub.style.transform = `translateY(${((1 - subIn) * 10).toFixed(1)}px)`;
+    fade = exhale;
+    void pIn;
+  }
+
+  // Update 3D WebRTC Parabolic Signal Arc & Photon Pulses!
+  const arcLaunch = easeOutExpo(range(t, 0.65, 1.05));
+  arcMat.uniforms.uProgress.value = arcLaunch;
+  arcMat.uniforms.uTime.value = t;
+  arcMat.uniforms.uOpacity.value = smooth(range(t, 0.65, 0.82)) * devicesAlpha * 0.92;
+  arcMesh.visible = devicesAlpha > 0.01 && t >= 0.64;
+
+  // Find up to 3 active traveling photon packets launched in last 0.42s
+  const activePulses = [];
+  let desktopPulseGlow = 0;
+  for (let i = PULSE_TIMES.length - 1; i >= 0; i--) {
+    const dtP = t - PULSE_TIMES[i];
+    if (dtP >= 0 && dtP < 0.42) {
+      const pos = dtP / 0.34;
+      activePulses.push(pos);
+      if (pos > 0.85 && pos < 1.25) {
+        desktopPulseGlow = Math.max(desktopPulseGlow, 1 - Math.abs(pos - 1.0) / 0.25);
+      }
+      if (activePulses.length === 3) break;
+    }
+  }
+  arcMat.uniforms.uPulsePos1.value = activePulses[0] ?? -1.0;
+  arcMat.uniforms.uPulsePos2.value = activePulses[1] ?? -1.0;
+  arcMat.uniforms.uPulsePos3.value = activePulses[2] ?? -1.0;
+
+  const camDist = setFilmCamera(fx, fy, fz, dist, elev, azim, roll, fov);
+  scene.background.copy(new THREE.Color(0x060607).lerp(new THREE.Color(0xDCD9D1), daylight));
+
+  deskMesh.visible = devicesAlpha > 0.005;
+  phoneGroup.visible = devicesAlpha > 0.005;
+
+  surfaceMat.uniforms.uDaylight.value = daylight;
+  surfaceMat.uniforms.uDevicesAlpha.value = devicesAlpha;
+  surfaceMat.uniforms.uTime.value = t;
+
+  deskDisplay.mat.uniforms.uSubpixelStrength.value = subpixel;
+  deskDisplay.mat.uniforms.uOpacity.value = devicesAlpha;
+  deskDisplay.mat.uniforms.uDaylight.value = daylight;
+  deskDisplay.mat.uniforms.uTime.value = t;
+  deskDisplay.mat.uniforms.uPulseGlow.value = desktopPulseGlow;
+
+  phoneDisplay.mat.uniforms.uSubpixelStrength.value = subpixel * 1.15;
+  phoneDisplay.mat.uniforms.uOpacity.value = devicesAlpha;
+  phoneDisplay.mat.uniforms.uDaylight.value = daylight;
+  phoneDisplay.mat.uniforms.uTime.value = t;
+  phoneDisplay.mat.uniforms.uPulseGlow.value = activePulses.length > 0 ? 0.45 : 0.0;
+  bodyMat.opacity = devicesAlpha;
+  bodyMat.transparent = devicesAlpha < 0.99;
+  bezelMat.opacity = devicesAlpha;
+
+  postMat.uniforms.uFocusDist.value = focusDistOverride !== null ? focusDistOverride : camDist;
+  postMat.uniforms.uFocusRange.value = focusRange;
+  postMat.uniforms.uMaxBlur.value = maxBlur;
+  postMat.uniforms.uBloom.value = bloom;
+  postMat.uniforms.uExposure.value = exposure;
+  postMat.uniforms.uVignette.value = vignette;
+  postMat.uniforms.uEndGlow.value = endGlow;
+  postMat.uniforms.uTime.value = t;
+  postMat.uniforms.uFade.value = fade;
+
+  renderer.setRenderTarget(sceneRT);
+  renderer.render(scene, camera);
+  renderer.setRenderTarget(null);
+  renderer.render(postScene, postCam);
+  return true;
+};
+
+window.__ready = true;
+</script>
+</body>
+</html>

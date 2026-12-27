@@ -14,6 +14,8 @@ export interface PhoneControllerProps {
   demo: DemoKind;
   slideIndex?: number;
   orbitAngles?: { yaw: number; pitch: number };
+  externalDial?: { angle: number; detent: number; dragging?: boolean } | null;
+  externalScrub?: { x: number; y: number; active: boolean } | null;
   standalone?: boolean;
   audio?: boolean;
   pairingStage?: 'hidden' | 'scanning' | 'locked';
@@ -30,6 +32,8 @@ export const PhoneController: React.FC<PhoneControllerProps> = ({
   demo,
   slideIndex = 0,
   orbitAngles,
+  externalDial = null,
+  externalScrub = null,
   standalone = false,
   audio = false,
   pairingStage = 'hidden',
@@ -339,7 +343,11 @@ export const PhoneController: React.FC<PhoneControllerProps> = ({
     if (coast) startScrubInertia();
   };
 
-  const activeTickIndex = ((dialDetent % DETENTS) + DETENTS) % DETENTS;
+  const shownDialAngle = externalDial ? externalDial.angle : dialAngle;
+  const shownDialDetent = externalDial ? externalDial.detent : dialDetent;
+  const shownDialDrag = externalDial ? Boolean(externalDial.dragging) : dialDragging;
+  const shownScrub = externalScrub ?? scrubPos;
+  const activeTickIndex = ((shownDialDetent % DETENTS) + DETENTS) % DETENTS;
 
   return (
     <div className="controller-root" data-standalone={standalone} data-phone-controller="true">
@@ -362,9 +370,9 @@ export const PhoneController: React.FC<PhoneControllerProps> = ({
             >
               <div
                 className="laser-pad-dot"
-                data-active={scrubPos.active}
+                data-active={shownScrub.active}
                 style={{
-                  transform: `translate3d(${(scrubPos.x * 224).toFixed(1)}px, ${(scrubPos.y * 288).toFixed(1)}px, 0)`,
+                  transform: `translate3d(${(shownScrub.x * 224).toFixed(1)}px, ${(shownScrub.y * 288).toFixed(1)}px, 0)`,
                 }}
               />
             </div>
@@ -411,7 +419,7 @@ export const PhoneController: React.FC<PhoneControllerProps> = ({
           <div
             ref={dialRef}
             className="dial-wrap"
-            data-dragging={dialDragging}
+            data-dragging={shownDialDrag}
             onPointerDown={onDialDown}
             onPointerMove={onDialMove}
             onPointerUp={onDialUp}
@@ -441,7 +449,7 @@ export const PhoneController: React.FC<PhoneControllerProps> = ({
             <div className="dial-knob">
               <div
                 className="dial-rotor"
-                style={{ transform: `rotate(${dialAngle.toFixed(2)}deg)` }}
+                style={{ transform: `rotate(${shownDialAngle.toFixed(2)}deg)` }}
               >
                 <div className="dial-dimple-ring" />
                 <div className="dial-indicator" />
@@ -463,16 +471,16 @@ export const PhoneController: React.FC<PhoneControllerProps> = ({
           >
             <div
               className="scrub-cross-x"
-              style={{ transform: `translate3d(0, ${(scrubPos.y * 372).toFixed(1)}px, 0)` }}
+              style={{ transform: `translate3d(0, ${(shownScrub.y * 372).toFixed(1)}px, 0)` }}
             />
             <div
               className="scrub-cross-y"
-              style={{ transform: `translate3d(${(scrubPos.x * 228).toFixed(1)}px, 0, 0)` }}
+              style={{ transform: `translate3d(${(shownScrub.x * 228).toFixed(1)}px, 0, 0)` }}
             />
             <div
               className="scrub-puck"
               style={{
-                transform: `translate3d(${(scrubPos.x * 228).toFixed(1)}px, ${(scrubPos.y * 372).toFixed(1)}px, 0)`,
+                transform: `translate3d(${(shownScrub.x * 228).toFixed(1)}px, ${(shownScrub.y * 372).toFixed(1)}px, 0)`,
               }}
             />
           </div>

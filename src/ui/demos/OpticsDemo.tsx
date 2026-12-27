@@ -3,13 +3,14 @@ import React, { useEffect, useRef, useState } from 'react';
 export interface OpticsDemoProps {
   x: number; // 0..1
   y: number; // 0..1
+  fullBleed?: boolean;
 }
 
 function clamp(v: number, lo: number, hi: number): number {
   return v < lo ? lo : v > hi ? hi : v;
 }
 
-export const OpticsDemo: React.FC<OpticsDemoProps> = ({ x, y }) => {
+export const OpticsDemo: React.FC<OpticsDemoProps> = ({ x, y, fullBleed = false }) => {
   const frameRef = useRef<HTMLDivElement | null>(null);
   const [dims, setDims] = useState({ w: 800, h: 500 });
 
@@ -30,11 +31,11 @@ export const OpticsDemo: React.FC<OpticsDemoProps> = ({ x, y }) => {
   const lx = clamp(x, 0.1, 0.9);
   const ly = clamp(y, 0.14, 0.86);
 
-  const zoom = 2.25;
-  const loupeSize = 152;
+  const zoom = 2.35;
+  const loupeSize = fullBleed ? 186 : 152;
 
   return (
-    <div className="optics-stage" data-demo="optics">
+    <div className="optics-stage" data-demo="optics" data-fullbleed={fullBleed}>
       <div ref={frameRef} className="optics-frame">
         {/* Base cool dawn alpine photo */}
         <img

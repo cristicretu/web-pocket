@@ -3,12 +3,13 @@ import React, { useEffect, useRef } from 'react';
 export interface TurntableDemoProps {
   angle: number;    // degrees
   velocity: number; // rev/s
+  phaseOverride?: number;
 }
 
-export const TurntableDemo: React.FC<TurntableDemoProps> = ({ angle, velocity }) => {
+export const TurntableDemo: React.FC<TurntableDemoProps> = ({ angle, velocity, phaseOverride }) => {
   const waveRef = useRef<HTMLCanvasElement | null>(null);
-  const stateRef = useRef({ angle, velocity });
-  stateRef.current = { angle, velocity };
+  const stateRef = useRef({ angle, velocity, phaseOverride });
+  stateRef.current = { angle, velocity, phaseOverride };
 
   useEffect(() => {
     let raf = 0;
@@ -29,13 +30,13 @@ export const TurntableDemo: React.FC<TurntableDemoProps> = ({ angle, velocity })
         const ctx = canvas.getContext('2d');
         if (ctx) {
           ctx.clearRect(0, 0, w, h);
-          const { angle: ang, velocity: vel } = stateRef.current;
-          smoothVel += (vel - smoothVel) * 0.14;
-          const speed = Math.min(2.6, Math.abs(smoothVel));
-          phase += 0.035 + speed * 0.18;
+          const { angle: ang, velocity: vel, phaseOverride: po } = stateRef.current;
+          smoothVel += (vel - smoothVel) * 0.18;
+          const speed = Math.min(2.8, Math.abs(po !== undefined ? vel : smoothVel));
+          const curPhase = po !== undefined ? po : (phase += 0.04 + speed * 0.22);
 
           const mid = h * 0.5;
-          // Hairline baseline
+          // Calibrated hairline center graticule
           ctx.beginPath();
           ctx.moveTo(0, mid);
           ctx.lineTo(w, mid);
@@ -43,24 +44,22 @@ export const TurntableDemo: React.FC<TurntableDemoProps> = ({ angle, velocity })
           ctx.lineWidth = 1 * dpr;
           ctx.stroke();
 
-          // Secondary harmonic shadow trace
           const drawTrace = (ampMul: number, freqMul: number, color: string, lw: number, phOffset: number) => {
             ctx.beginPath();
-            const samples = 180;
-            const baseAmp = (7 + speed * 26) * dpr * ampMul;
-            const freq = (2.6 + (Math.abs(ang) % 360) / 140 + speed * 2.2) * freqMul;
+            const samples = 200;
+            const baseAmp = (6 + speed * 22) * dpr * ampMul;
+            const freq = (2.8 + (Math.abs(ang) % 360) / 130 + speed * 2.1) * freqMul;
 
             for (let i = 0; i <= samples; i++) {
               const t = i / samples;
-              // Hann window taper so edges rest cleanly on hairline
               const win = Math.sin(t * Math.PI);
               const env = win * win;
               const y =
                 mid +
                 env *
                   baseAmp *
-                  (Math.sin(t * Math.PI * 2 * freq + phase + phOffset) * 0.72 +
-                    Math.sin(t * Math.PI * 2 * freq * 2.02 - phase * 1.3) * 0.28);
+                  (Math.sin(t * Math.PI * 2 * freq + curPhase + phOffset) * 0.68 +
+                    Math.sin(t * Math.PI * 2 * freq * 2.01 - curPhase * 1.35) * 0.32);
               const x = t * w;
               if (i === 0) ctx.moveTo(x, y);
               else ctx.lineTo(x, y);
@@ -71,7 +70,7 @@ export const TurntableDemo: React.FC<TurntableDemoProps> = ({ angle, velocity })
             ctx.stroke();
           };
 
-          drawTrace(0.62, 1.5, 'rgba(17, 17, 16, 0.18)', 1.25, 0.8);
+          drawTrace(0.58, 1.5, 'rgba(17, 17, 16, 0.16)', 1.2, 0.9);
           drawTrace(1.0, 1.0, '#ff4f00', 2.0, 0);
         }
       }
@@ -81,28 +80,33 @@ export const TurntableDemo: React.FC<TurntableDemoProps> = ({ angle, velocity })
     return () => cancelAnimationFrame(raf);
   }, []);
 
-  const tonearmDeg = 22 + Math.sin((angle * Math.PI) / 180) * 1.4 + Math.max(-3, Math.min(3, velocity * 1.8));
+  const tonearmDeg = 21 + Math.sin((angle * Math.PI) / 180) * 1.4 + Math.max(-3.2, Math.min(3.2, velocity * 2.0));
+  const vuDeg = -34 + Math.min(68, Math.abs(velocity) * 54);
 
   return (
     <div className="turntable-stage" data-demo="turntable">
-      {/* Dieter Rams / Teenage Engineering machined platter deck */}
+      {/* Museum-grade Dieter Rams / Teenage Engineering machined aluminum hardware deck */}
       <div className="deck-plinth">
+        {/* Corner machined hex screws */}
+        <span className="deck-screw ds-tl" />
+        <span className="deck-screw ds-tr" />
+        <span className="deck-screw ds-bl" />
+        <span className="deck-screw ds-br" />
+
         <div className="platter-recess">
-          {/* Strobe rim */}
           <svg className="platter-strobe" viewBox="0 0 360 360">
-            {Array.from({ length: 48 }, (_, i) => (
+            {Array.from({ length: 60 }, (_, i) => (
               <circle
                 key={i}
                 cx="180"
                 cy="9"
-                r={i % 4 === 0 ? 1.8 : 1.1}
-                fill="rgba(17,17,16,0.22)"
-                transform={`rotate(${i * 7.5} 180 180)`}
+                r={i % 5 === 0 ? 1.85 : 1.05}
+                fill={i % 5 === 0 ? 'rgba(17,17,16,0.34)' : 'rgba(17,17,16,0.16)'}
+                transform={`rotate(${i * 6} 180 180)`}
               />
             ))}
           </svg>
 
-          {/* Rotating machined vinyl record */}
           <div
             className="vinyl-disc"
             style={{ transform: `rotate(${angle.toFixed(2)}deg)` }}
@@ -116,7 +120,7 @@ export const TurntableDemo: React.FC<TurntableDemoProps> = ({ angle, velocity })
           </div>
         </div>
 
-        {/* Articulated brushed aluminum tonearm */}
+        {/* Right instrument column: Articulated Tonearm + Calibrated Analog VU Meter */}
         <div
           className="tonearm-pivot"
           style={{ transform: `rotate(${tonearmDeg.toFixed(2)}deg)` }}
@@ -125,11 +129,36 @@ export const TurntableDemo: React.FC<TurntableDemoProps> = ({ angle, velocity })
           <div className="tonearm-wand" />
           <div className="tonearm-headshell" />
         </div>
-      </div>
 
-      {/* Live 120fps harmonic oscilloscope underneath */}
-      <div className="osc-wrap">
-        <canvas ref={waveRef} className="osc-canvas" />
+        {/* Mechanical Analog VU Meter Window */}
+        <div className="vu-window">
+          <svg className="vu-scale-svg" viewBox="0 0 112 58" fill="none">
+            <path d="M 14 48 A 46 46 0 0 1 98 48" stroke="rgba(17,17,16,0.18)" strokeWidth="1.2" />
+            <path d="M 74 20 A 46 46 0 0 1 98 48" stroke="#ff4f00" strokeWidth="1.8" />
+            {[-36, -24, -12, 0, 12, 24, 36].map((deg, idx) => (
+              <line
+                key={idx}
+                x1="56"
+                y1="10"
+                x2="56"
+                y2={idx % 2 === 0 ? '16' : '14'}
+                stroke={deg >= 18 ? '#ff4f00' : 'rgba(17,17,16,0.42)'}
+                strokeWidth="1.1"
+                transform={`rotate(${deg} 56 56)`}
+              />
+            ))}
+          </svg>
+          <div
+            className="vu-needle"
+            style={{ transform: `rotate(${vuDeg.toFixed(1)}deg)` }}
+          />
+          <span className="vu-pivot-cap" />
+        </div>
+
+        {/* Recessed Hardware Oscilloscope Strip */}
+        <div className="deck-osc-slot">
+          <canvas ref={waveRef} className="osc-canvas" />
+        </div>
       </div>
     </div>
   );

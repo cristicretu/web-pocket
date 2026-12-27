@@ -26,15 +26,118 @@ function getUrlParams() {
   const sp = new URLSearchParams(window.location.search);
   return {
     pocketRoom: sp.get('pocket'),
+    capture: sp.get('capture') as 'desktop' | 'phone' | null,
     demoParam: (sp.get('demo') as DemoKind | null) ?? 'keynote',
     clean: sp.get('clean') === '1',
     slow: Math.max(1, Number(sp.get('slow')) || 1),
   };
 }
 
+interface CapturePayload {
+  demo: DemoKind;
+  slideIndex: number;
+  laser: { x: number; y: number; active: boolean };
+  laserTrail?: Array<{ x: number; y: number; alpha: number }>;
+  orbit: { yaw: number; pitch: number; zoom: number };
+  deck: { angle: number; velocity: number; detent: number; phase: number; dragging: boolean };
+  optics: { x: number; y: number };
+  pairingStage: 'hidden' | 'scanning' | 'locked';
+  finger: { x: number; y: number; visible: boolean; pressed: boolean } | null;
+}
+
+declare global {
+  interface Window {
+    __setCaptureState?: (state: CapturePayload) => void;
+    __captureReady?: boolean;
+  }
+}
+
+const DEFAULT_CAPTURE: CapturePayload = {
+  demo: 'keynote',
+  slideIndex: 0,
+  laser: { x: 0.5, y: 0.5, active: false },
+  orbit: { yaw: 0.45, pitch: 0.28, zoom: 1.0 },
+  deck: { angle: 0, velocity: 0, detent: 0, phase: 0, dragging: false },
+  optics: { x: 0.5, y: 0.46 },
+  pairingStage: 'scanning',
+  finger: null,
+};
+
+const CaptureHost: React.FC<{ target: 'desktop' | 'phone' }> = ({ target }) => {
+  const [st, setSt] = useState<CapturePayload>(DEFAULT_CAPTURE);
+  const qrSvg = useMemo(
+    () => renderQRSvg('http://192.168.1.103:5210/?pocket=studio', { size: 136, margin: 2 }),
+    []
+  );
+
+  useEffect(() => {
+    window.__setCaptureState = (next) => {
+      setSt(next);
+    };
+    window.__captureReady = true;
+    return () => {
+      delete window.__setCaptureState;
+      delete window.__captureReady;
+    };
+  }, []);
+
+  if (target === 'desktop') {
+    return (
+      <div className="capture-desktop-root" data-capture-ready="true">
+        {st.demo === 'keynote' && (
+          <KeynoteDemo
+            slideIndex={st.slideIndex}
+            laserX={st.laser.x}
+            laserY={st.laser.y}
+            laserActive={st.laser.active}
+            laserTrail={st.laserTrail}
+            fullBleed
+          />
+        )}
+        {st.demo === 'orbit' && (
+          <Orbit3DDemo yaw={st.orbit.yaw} pitch={st.orbit.pitch} zoom={st.orbit.zoom} />
+        )}
+        {st.demo === 'turntable' && (
+          <TurntableDemo angle={st.deck.angle} velocity={st.deck.velocity} phaseOverride={st.deck.phase} />
+        )}
+        {st.demo === 'optics' && <OpticsDemo x={st.optics.x} y={st.optics.y} fullBleed />}
+      </div>
+    );
+  }
+
+  return (
+    <div className="capture-phone-root" data-capture-ready="true">
+      <div className="dynamic-island" />
+      <PhoneController
+        room="cinema-cap"
+        demo={st.demo}
+        slideIndex={st.slideIndex}
+        orbitAngles={st.orbit}
+        externalDial={{ angle: st.deck.angle, detent: st.deck.detent, dragging: st.deck.dragging }}
+        externalScrub={
+          st.demo === 'keynote'
+            ? st.laser
+            : st.demo === 'optics'
+            ? { x: st.optics.x, y: st.optics.y, active: Boolean(st.finger?.pressed) }
+            : null
+        }
+        audio={false}
+        pairingStage={st.pairingStage}
+        pairingQrSvg={qrSvg}
+        demoFinger={st.finger}
+      />
+      <div className="home-indicator" />
+    </div>
+  );
+};
+
 export const App: React.FC = () => {
   const params = useMemo(getUrlParams, []);
   const [standaloneDemo, setStandaloneDemo] = useState<DemoKind>(params.demoParam);
+
+  if (params.capture === 'desktop' || params.capture === 'phone') {
+    return <CaptureHost target={params.capture} />;
+  }
 
   if (params.pocketRoom) {
     return (

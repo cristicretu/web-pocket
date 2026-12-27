@@ -273,11 +273,38 @@ body,
 }
 
 .slide-hero {
+  position: relative;
+  z-index: 2;
   display: flex;
   flex-direction: column;
   align-items: center;
   text-align: center;
   gap: 14px;
+}
+
+.slide-bg-ring {
+  position: absolute;
+  width: 420px;
+  height: 420px;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  z-index: 1;
+}
+
+.keynote-deck[data-fullbleed='true'] {
+  width: 100%;
+  height: 100%;
+}
+
+.keynote-deck[data-fullbleed='true'] .keynote-viewport {
+  width: 100%;
+  height: 100%;
+  aspect-ratio: auto;
+  border-radius: 0;
+  border: 0;
+  box-shadow: none;
 }
 
 .slide-h1 {
@@ -430,7 +457,7 @@ body,
   display: block;
 }
 
-/* ================= DEMO 3: BRAUN TURNTABLE + OSCILLOSCOPE ================= */
+/* ================= DEMO 3: BRAUN TURNTABLE + ANALOG VU + OSCILLOSCOPE ================= */
 .turntable-stage {
   width: 100%;
   height: 100%;
@@ -438,33 +465,46 @@ body,
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 28px;
 }
 
 .deck-plinth {
   position: relative;
-  width: 492px;
-  height: 392px;
-  border-radius: 28px;
-  background: linear-gradient(155deg, #fbfbfa 0%, #f1f1ed 100%);
-  border: 1px solid var(--border);
+  width: 586px;
+  height: 454px;
+  border-radius: 26px;
+  background: linear-gradient(155deg, #fbfbfa 0%, #efefe9 60%, #e7e7e0 100%);
+  border: 1px solid rgba(17, 17, 16, 0.11);
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.9),
-    0 2px 6px rgba(0, 0, 0, 0.04),
-    0 24px 56px rgba(0, 0, 0, 0.065);
+    inset 0 1px 0 rgba(255, 255, 255, 0.95),
+    inset 0 -1px 2px rgba(17, 17, 16, 0.06),
+    0 2px 6px rgba(0, 0, 0, 0.045),
+    0 26px 60px rgba(0, 0, 0, 0.075);
   display: flex;
-  align-items: center;
-  padding-left: 26px;
+  align-items: flex-start;
+  padding: 26px 0 0 28px;
 }
+
+.deck-screw {
+  position: absolute;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 35%, #d9d9d2, #bdbdb5);
+  box-shadow: inset 0 1px 1.5px rgba(0, 0, 0, 0.25), 0 0.5px 0 rgba(255, 255, 255, 0.9);
+}
+.ds-tl { top: 13px; left: 13px; }
+.ds-tr { top: 13px; right: 13px; }
+.ds-bl { bottom: 13px; left: 13px; }
+.ds-br { bottom: 13px; right: 13px; }
 
 .platter-recess {
   position: relative;
-  width: 344px;
-  height: 344px;
+  width: 332px;
+  height: 332px;
   border-radius: 50%;
-  background: #e7e7e2;
+  background: #e3e3dc;
   box-shadow:
-    inset 0 2px 6px rgba(0, 0, 0, 0.1),
+    inset 0 2px 8px rgba(0, 0, 0, 0.12),
     0 1px 0 rgba(255, 255, 255, 0.85);
   display: flex;
   align-items: center;
@@ -481,11 +521,11 @@ body,
 
 .vinyl-disc {
   position: relative;
-  width: 318px;
-  height: 318px;
+  width: 306px;
+  height: 306px;
   border-radius: 50%;
   background: #171716;
-  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.22);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.26);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -498,10 +538,10 @@ body,
   border-radius: 50%;
   background: repeating-radial-gradient(
     circle at center,
-    rgba(255, 255, 255, 0.04) 0px,
-    rgba(255, 255, 255, 0.04) 1px,
+    rgba(255, 255, 255, 0.045) 0px,
+    rgba(255, 255, 255, 0.045) 1px,
     transparent 1px,
-    transparent 4.5px
+    transparent 4.2px
   );
 }
 
@@ -512,10 +552,10 @@ body,
   background: conic-gradient(
     from 25deg,
     rgba(255, 255, 255, 0) 0deg,
-    rgba(255, 255, 255, 0.14) 32deg,
+    rgba(255, 255, 255, 0.15) 32deg,
     rgba(255, 255, 255, 0) 70deg,
     rgba(255, 255, 255, 0) 180deg,
-    rgba(255, 255, 255, 0.11) 215deg,
+    rgba(255, 255, 255, 0.12) 215deg,
     rgba(255, 255, 255, 0) 255deg
   );
   pointer-events: none;
@@ -523,8 +563,8 @@ body,
 
 .vinyl-label {
   position: relative;
-  width: 102px;
-  height: 102px;
+  width: 98px;
+  height: 98px;
   border-radius: 50%;
   background: #f8f8f5;
   border: 1px solid rgba(0, 0, 0, 0.15);
@@ -554,8 +594,8 @@ body,
 
 .tonearm-pivot {
   position: absolute;
-  top: 44px;
-  right: 46px;
+  top: 38px;
+  right: 84px;
   width: 44px;
   height: 44px;
   transform-origin: 22px 22px;
@@ -566,8 +606,8 @@ body,
   position: absolute;
   inset: 0;
   border-radius: 50%;
-  background: radial-gradient(circle at 35% 30%, #ffffff, #d5d5ce);
-  border: 1px solid rgba(17, 17, 16, 0.14);
+  background: radial-gradient(circle at 35% 30%, #ffffff, #d2d2ca);
+  border: 1px solid rgba(17, 17, 16, 0.15);
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.12);
 }
 
@@ -576,22 +616,22 @@ body,
   top: 22px;
   left: 19px;
   width: 6px;
-  height: 228px;
+  height: 214px;
   border-radius: 3px;
-  background: linear-gradient(to right, #e5e5df, #bdbdb6);
-  box-shadow: 2px 6px 10px rgba(0, 0, 0, 0.12);
+  background: linear-gradient(to right, #e5e5df, #b9b9b1);
+  box-shadow: 2px 6px 10px rgba(0, 0, 0, 0.14);
 }
 
 .tonearm-headshell {
   position: absolute;
-  top: 242px;
+  top: 228px;
   left: 12px;
   width: 20px;
   height: 34px;
   border-radius: 5px;
   background: #1b1b1a;
   transform: rotate(16deg);
-  box-shadow: 0 4px 10px rgba(0, 0, 0, 0.2);
+  box-shadow: 0 4px 10px rgba(0, 0, 0, 0.22);
 }
 
 .tonearm-headshell::after {
@@ -606,9 +646,60 @@ body,
   background: var(--accent);
 }
 
-.osc-wrap {
-  width: 492px;
-  height: 92px;
+.vu-window {
+  position: absolute;
+  right: 28px;
+  bottom: 92px;
+  width: 118px;
+  height: 62px;
+  border-radius: 10px;
+  background: linear-gradient(to bottom, #f9f9f6, #f1f1ec);
+  border: 1px solid rgba(17, 17, 16, 0.12);
+  box-shadow: inset 0 2px 5px rgba(0, 0, 0, 0.08);
+  overflow: hidden;
+}
+
+.vu-scale-svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.vu-needle {
+  position: absolute;
+  left: 50%;
+  bottom: -2px;
+  width: 1.6px;
+  height: 46px;
+  margin-left: -0.8px;
+  background: #ff4f00;
+  border-radius: 1px;
+  transform-origin: bottom center;
+  will-change: transform;
+}
+
+.vu-pivot-cap {
+  position: absolute;
+  left: 50%;
+  bottom: -6px;
+  width: 14px;
+  height: 14px;
+  margin-left: -7px;
+  border-radius: 50%;
+  background: #1b1b1a;
+}
+
+.deck-osc-slot {
+  position: absolute;
+  left: 28px;
+  right: 28px;
+  bottom: 22px;
+  height: 54px;
+  border-radius: 12px;
+  background: #ffffff;
+  border: 1px solid rgba(17, 17, 16, 0.09);
+  box-shadow: inset 0 1px 4px rgba(0, 0, 0, 0.05);
+  padding: 4px 12px;
 }
 
 .osc-canvas {
@@ -696,6 +787,38 @@ body,
   width: 36px;
   height: 36px;
   transform: translate(-50%, -50%);
+}
+
+.optics-stage[data-fullbleed='true'] {
+  width: 100%;
+  height: 100%;
+}
+
+.optics-stage[data-fullbleed='true'] .optics-frame {
+  width: 100%;
+  height: 100%;
+  aspect-ratio: auto;
+  border-radius: 0;
+  border: 0;
+  box-shadow: none;
+}
+
+.capture-desktop-root {
+  width: 100vw;
+  height: 100vh;
+  background: #ffffff;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.capture-phone-root {
+  width: 268px;
+  height: 564px;
+  position: relative;
+  background: #ffffff;
+  overflow: hidden;
 }
 
 /* ================= IPHONE 16 PRO HARDWARE SHELL ================= */
