@@ -177,6 +177,8 @@ const Playground: React.FC<{ clean: boolean }> = ({ clean }) => {
 
   const demoRef = useRef<DemoKind>(demo);
   demoRef.current = demo;
+  const slideRef = useRef(slideIndex);
+  slideRef.current = slideIndex;
   const pocketRef = useRef<PocketHost | null>(null);
   const phoneCtrlRef = useRef<PocketController | null>(null);
   const lastDetentRef = useRef<number>(0);
@@ -289,16 +291,24 @@ const Playground: React.FC<{ clean: boolean }> = ({ clean }) => {
       setTransport(tr);
       const idx = DEMOS.findIndex((d) => d.id === demoRef.current);
       if (idx >= 0) pocket.sendSync(idx);
+      pocket.sendSync(100 + slideRef.current);
     });
     const u4 = pocket.on('disconnect', ({ state, transport: tr }) => {
       setConnState(state);
       setTransport(tr);
     });
     const u5 = pocket.on('sync', (code) => {
-      const next = DEMOS[code]?.id;
-      if (next) {
-        setDemo(next);
-        demoRef.current = next;
+      if (code >= 100 && code < 100 + TOTAL_SLIDES) {
+        const nextSlide = code - 100;
+        setSlideIndex(nextSlide);
+        slideRef.current = nextSlide;
+        if (audioRef.current) playTactileClick('switch', 1.04);
+      } else {
+        const next = DEMOS[code]?.id;
+        if (next) {
+          setDemo(next);
+          demoRef.current = next;
+        }
       }
     });
 
@@ -631,7 +641,7 @@ controller.sendTurn(ev)`;
             <h2 className="section-h2">Specifications</h2>
             <div className="spec-strip">
               <div className="spec-cell">
-                <span className="spec-val tabular">6.2 KB</span>
+                <span className="spec-val tabular">5.4 KB</span>
                 <span className="spec-key">Core runtime gzipped</span>
               </div>
               <div className="spec-cell">

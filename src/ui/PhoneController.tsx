@@ -118,10 +118,14 @@ export const PhoneController: React.FC<PhoneControllerProps> = ({
       setPhoneConn(ev.state);
     });
 
-    // Bidirectional demo sync right over the zero-backend WebRTC DataChannel
+    // Bidirectional demo (0..3) & absolute Keynote slide (100..103) sync over DataChannel / Edge Relay
     const unsubSync = ctrl.onSync((code) => {
-      const next = DEMO_ORDER[code];
-      if (next && onDemoChange) onDemoChange(next);
+      if (code >= 100 && code < 100 + TOTAL_SLIDES) {
+        setLocalSlide(code - 100);
+      } else {
+        const next = DEMO_ORDER[code];
+        if (next && onDemoChange) onDemoChange(next);
+      }
     });
 
     return () => {
@@ -310,12 +314,14 @@ export const PhoneController: React.FC<PhoneControllerProps> = ({
     ctx.restore();
   }, [demo, displayOrbit.yaw, displayOrbit.pitch]);
 
-  // --- KEYNOTE CLICKER ---
+  // --- KEYNOTE CLICKER (Absolute Slide Index — mathematically immune to desync!) ---
   const stepSlide = (dir: 1 | -1) => {
     const ctrl = ctrlRef.current;
     if (!ctrl) return;
-    ctrl.sendTurn(ctrl.dial.applyDelta(dir * 15, 16, performance.now()));
-    if (standalone) setLocalSlide((s) => (s + dir + TOTAL_SLIDES) % TOTAL_SLIDES);
+    const base = standalone ? localSlide : slideIndex;
+    const nextSlide = (base + dir + TOTAL_SLIDES) % TOTAL_SLIDES;
+    if (standalone) setLocalSlide(nextSlide);
+    ctrl.sendSync(100 + nextSlide);
     if (audio) playTactileClick('switch', dir > 0 ? 1.06 : 0.92);
   };
 

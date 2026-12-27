@@ -64,7 +64,7 @@ export interface PocketOptions {
   room?: string;
   baseUrl?: string;
   signalUrl?: string;
-  trackers?: string[];
+  relayUrl?: string;
   iceServers?: RTCIceServer[];
 }
 
@@ -76,6 +76,6 @@ export interface PocketControllerOptions {
   audio?: boolean;
   localOnly?: boolean;
   signalUrl?: string;
-  trackers?: string[];
+  relayUrl?: string;
   iceServers?: RTCIceServer[];
 }

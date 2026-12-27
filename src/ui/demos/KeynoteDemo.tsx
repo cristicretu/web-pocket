@@ -22,6 +22,7 @@ export const KeynoteDemo: React.FC<KeynoteDemoProps> = ({
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const trailRef = useRef<Array<{ x: number; y: number; t: number }>>([]);
+  const smoothPosRef = useRef<{ x: number; y: number; init: boolean }>({ x: 0.5, y: 0.5, init: false });
   const latestRef = useRef({ x: laserX, y: laserY, active: laserActive, externalTrail: laserTrail });
   latestRef.current = { x: laserX, y: laserY, active: laserActive, externalTrail: laserTrail };
 
@@ -60,9 +61,18 @@ export const KeynoteDemo: React.FC<KeynoteDemoProps> = ({
               ctx.stroke();
             }
           } else {
+            const sm = smoothPosRef.current;
             if (cur.active) {
-              const px = cur.x * w;
-              const py = cur.y * h;
+              if (!sm.init) {
+                sm.x = cur.x;
+                sm.y = cur.y;
+                sm.init = true;
+              } else {
+                sm.x += (cur.x - sm.x) * 0.48;
+                sm.y += (cur.y - sm.y) * 0.48;
+              }
+              const px = sm.x * w;
+              const py = sm.y * h;
               const trail = trailRef.current;
               const last = trail[trail.length - 1];
               if (!last || Math.hypot(px - last.x, py - last.y) > 1.5 * dpr) {
@@ -70,8 +80,10 @@ export const KeynoteDemo: React.FC<KeynoteDemoProps> = ({
               } else {
                 last.t = now;
               }
+            } else {
+              sm.init = false;
             }
-            const maxAge = 340;
+            const maxAge = 280;
             const trail = trailRef.current.filter((p) => now - p.t < maxAge);
             trailRef.current = trail;
             for (let i = 1; i < trail.length; i++) {
@@ -90,8 +102,8 @@ export const KeynoteDemo: React.FC<KeynoteDemoProps> = ({
           }
 
           if (cur.active) {
-            const px = cur.x * w;
-            const py = cur.y * h;
+            const px = (cur.externalTrail ? cur.x : smoothPosRef.current.x) * w;
+            const py = (cur.externalTrail ? cur.y : smoothPosRef.current.y) * h;
             const glow = ctx.createRadialGradient(px, py, 0, px, py, 32 * dpr);
             glow.addColorStop(0, 'rgba(255, 79, 0, 0.56)');
             glow.addColorStop(0.45, 'rgba(255, 79, 0, 0.16)');
