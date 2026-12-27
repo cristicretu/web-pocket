@@ -22,8 +22,8 @@ export interface PocketTransport {
 }
 
 export const DEFAULT_TRACKERS = [
-  'wss://broker.hivemq.com:8884/mqtt',
   'wss://broker.emqx.io:8084/mqtt',
+  'wss://broker.hivemq.com:8884/mqtt',
 ];
 
 const DEFAULT_ICE: RTCIceServer[] = [
