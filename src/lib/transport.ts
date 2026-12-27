@@ -56,19 +56,38 @@ const toInfoHash = (room: string): string => {
 const randId = (prefix: string) =>
   (prefix + Math.random().toString(36).slice(2, 12) + Math.random().toString(36).slice(2, 12)).slice(0, 20);
 
-const waitIce = (pc: RTCPeerConnection, ms = 1100): Promise<void> =>
+const waitIce = (pc: RTCPeerConnection, ms = 750): Promise<void> =>
   pc.iceGatheringState === 'complete'
     ? Promise.resolve()
     : new Promise((ok) => {
+        let settled = false;
+        let fastTimer: ReturnType<typeof setTimeout> | null = null;
         const done = () => {
+          if (settled) return;
+          settled = true;
           clearTimeout(timer);
+          if (fastTimer) clearTimeout(fastTimer);
           pc.removeEventListener('icegatheringstatechange', onCh);
+          pc.removeEventListener('icecandidate', onCand);
           ok();
         };
         const onCh = () => pc.iceGatheringState === 'complete' && done();
+        const onCand = (e: RTCPeerConnectionIceEvent) => {
+          if (!e.candidate) {
+            done();
+          } else if (e.candidate.type === 'srflx' && !fastTimer) {
+            fastTimer = setTimeout(done, 160);
+          }
+        };
         const timer = setTimeout(done, ms);
         pc.addEventListener('icegatheringstatechange', onCh);
+        pc.addEventListener('icecandidate', onCand);
       });
+
+const plainSdp = (d: RTCSessionDescription | RTCSessionDescriptionInit) => ({
+  type: d.type,
+  sdp: d.sdp ?? '',
+});
 
 const isLocalHost = () =>
   typeof location !== 'undefined' &&
@@ -202,11 +221,19 @@ export function createDualTransport(
       const ch = c.createDataChannel('pocket', { ordered: false, maxRetransmits: 0 });
       bindDC(ch, c);
       pendingPCs.set(offer_id, c);
+      // Keep up to 3 recent offers alive so in-flight answers are never dropped
+      if (pendingPCs.size > 3) {
+        const oldest = pendingPCs.keys().next().value;
+        if (oldest && oldest !== offer_id) {
+          try { pendingPCs.get(oldest)?.close(); } catch {}
+          pendingPCs.delete(oldest);
+        }
+      }
       return c
         .createOffer()
         .then((o) => c.setLocalDescription(o))
-        .then(() => waitIce(c, 1100))
-        .then(() => ({ offer_id, offer: c.localDescription! }));
+        .then(() => waitIce(c, 750))
+        .then(() => ({ offer_id, offer: plainSdp(c.localDescription!) }));
     };
 
     if (role === 'phone') phoneOfferPromise = makePhoneOffer();
@@ -251,7 +278,7 @@ export function createDualTransport(
             return;
           }
           if (role === 'host' && m.offer && m.peer_id && m.offer_id) {
-            set('connecting', 'webrtc');
+            if (state !== 'connected') set('connecting', 'webrtc');
             const oid = String(m.offer_id);
             if (pendingPCs.has(oid)) return;
             const c = new RTCPeerConnection({ iceServers });
@@ -261,7 +288,7 @@ export function createDualTransport(
               await c.setRemoteDescription(m.offer as RTCSessionDescriptionInit);
               const ans = await c.createAnswer();
               await c.setLocalDescription(ans);
-              await waitIce(c, 1100);
+              await waitIce(c, 750);
               if (!dead && ws.readyState === WebSocket.OPEN && c.localDescription) {
                 ws.send(
                   JSON.stringify({
@@ -270,7 +297,7 @@ export function createDualTransport(
                     peer_id,
                     to_peer_id: m.peer_id,
                     offer_id: oid,
-                    answer: c.localDescription,
+                    answer: plainSdp(c.localDescription),
                   })
                 );
               }
@@ -289,14 +316,12 @@ export function createDualTransport(
       } catch {}
     }
 
-    // Periodic re-announce until WebRTC DataChannel opens (handles phone-before-host or page reload)
-    const intervalMs = role === 'phone' ? 2600 : 25000;
+    // Periodic re-announce until WebRTC DataChannel opens (never kills in-flight offers!)
+    const intervalMs = role === 'phone' ? 7000 : 25000;
     timers.push(
       setInterval(() => {
         if (dead || dc?.readyState === 'open') return;
         if (role === 'phone') {
-          for (const [, p] of pendingPCs) { try { p.close(); } catch {} }
-          pendingPCs.clear();
           phoneOfferPromise = makePhoneOffer();
         }
         for (const ws of trackers) announceOn(ws);
