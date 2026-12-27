@@ -25,10 +25,12 @@ const DEMOS: readonly { id: DemoKind; label: string }[] = [
 
 function getUrlParams() {
   const sp = new URLSearchParams(window.location.search);
+  const rawDemo = (sp.get('demo') ?? '').trim();
+  const validDemo = DEMOS.some((d) => d.id === rawDemo) ? (rawDemo as DemoKind) : 'keynote';
   return {
-    pocketRoom: sp.get('pocket'),
+    pocketRoom: sp.get('pocket')?.trim() || null,
     capture: sp.get('capture') as 'desktop' | 'phone' | null,
-    demoParam: (sp.get('demo') as DemoKind | null) ?? 'keynote',
+    demoParam: validDemo,
     clean: sp.get('clean') === '1',
     slow: Math.max(1, Number(sp.get('slow')) || 1),
   };
@@ -543,7 +545,7 @@ controller.sendTurn(ev)`;
               <div className="pair-status-row">
                 <span className="pair-status-label" data-connected={isRemotePaired}>
                   {isRemotePaired
-                    ? `Paired via ${transport === 'webrtc' ? 'WebRTC DataChannel' : 'LAN relay'}`
+                    ? `Paired via ${transport === 'webrtc' ? 'WebRTC DataChannel' : 'wireless relay'}`
                     : 'Waiting for iPhone…'}
                 </span>
                 <button

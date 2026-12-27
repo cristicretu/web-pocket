@@ -22,8 +22,8 @@ export interface PocketTransport {
 }
 
 export const DEFAULT_TRACKERS = [
-  'wss://tracker.openwebtorrent.com',
-  'wss://tracker.novage.com.ua:443/announce',
+  'wss://broker.hivemq.com:8884/mqtt',
+  'wss://broker.emqx.io:8084/mqtt',
 ];
 
 const DEFAULT_ICE: RTCIceServer[] = [
@@ -39,59 +39,52 @@ export const decodeSDP = (t: string): RTCSessionDescriptionInit => {
   return { type, sdp };
 };
 
-// Deterministic 20-byte ASCII info_hash for BitTorrent WebSocket tracker rooms
-const toInfoHash = (room: string): string => {
-  let h1 = 0x811c9dc5;
-  let h2 = 0x9e3779b1;
-  const s = `web-pocket:${room}`;
-  for (let i = 0; i < s.length; i++) {
-    const c = s.charCodeAt(i);
-    h1 = Math.imul(h1 ^ c, 16777619);
-    h2 = Math.imul(h2 ^ (c + i), 2246822519);
-  }
-  const hex = ((h1 >>> 0).toString(16).padStart(8, '0') + (h2 >>> 0).toString(16).padStart(8, '0'));
-  return (`wp01${hex}`).slice(0, 20);
-};
-
-const randId = (prefix: string) =>
-  (prefix + Math.random().toString(36).slice(2, 12) + Math.random().toString(36).slice(2, 12)).slice(0, 20);
-
-const waitIce = (pc: RTCPeerConnection, ms = 750): Promise<void> =>
-  pc.iceGatheringState === 'complete'
-    ? Promise.resolve()
-    : new Promise((ok) => {
-        let settled = false;
-        let fastTimer: ReturnType<typeof setTimeout> | null = null;
-        const done = () => {
-          if (settled) return;
-          settled = true;
-          clearTimeout(timer);
-          if (fastTimer) clearTimeout(fastTimer);
-          pc.removeEventListener('icegatheringstatechange', onCh);
-          pc.removeEventListener('icecandidate', onCand);
-          ok();
-        };
-        const onCh = () => pc.iceGatheringState === 'complete' && done();
-        const onCand = (e: RTCPeerConnectionIceEvent) => {
-          if (!e.candidate) {
-            done();
-          } else if (e.candidate.type === 'srflx' && !fastTimer) {
-            fastTimer = setTimeout(done, 160);
-          }
-        };
-        const timer = setTimeout(done, ms);
-        pc.addEventListener('icegatheringstatechange', onCh);
-        pc.addEventListener('icecandidate', onCand);
-      });
-
-const plainSdp = (d: RTCSessionDescription | RTCSessionDescriptionInit) => ({
-  type: d.type,
-  sdp: d.sdp ?? '',
-});
-
 const isLocalHost = () =>
   typeof location !== 'undefined' &&
   /^(localhost|127\.|192\.168\.|10\.|172\.(1[6-9]|2\d|3[0-1])\.|.*\.local$)/.test(location.hostname);
+
+// Minimal zero-dependency MQTT 3.1.1 binary packet helpers over WebSocket
+const TE = new TextEncoder();
+const TD = new TextDecoder();
+
+const mStr = (s: string) => {
+  const b = TE.encode(s);
+  const out = new Uint8Array(b.length + 2);
+  out[0] = (b.length >> 8) & 255;
+  out[1] = b.length & 255;
+  out.set(b, 2);
+  return out;
+};
+
+const mPkt = (hdr: number, ...parts: Uint8Array[]) => {
+  let len = 0;
+  for (const p of parts) len += p.length;
+  const vl: number[] = [];
+  let n = len;
+  do {
+    let d = n & 127;
+    n >>= 7;
+    if (n > 0) d |= 128;
+    vl.push(d);
+  } while (n > 0);
+  const out = new Uint8Array(1 + vl.length + len);
+  out[0] = hdr;
+  out.set(vl, 1);
+  let off = 1 + vl.length;
+  for (const p of parts) {
+    out.set(p, off);
+    off += p.length;
+  }
+  return out;
+};
+
+const mConnect = (id: string) =>
+  mPkt(0x10, new Uint8Array([0, 4, 77, 81, 84, 84, 4, 2, 0, 60]), mStr(id));
+
+const mSub = (pid: number, topic: string) =>
+  mPkt(0x82, new Uint8Array([(pid >> 8) & 255, pid & 255]), mStr(topic), new Uint8Array([0]));
+
+const mPub = (topic: string, payload: Uint8Array) => mPkt(0x30, mStr(topic), payload);
 
 export function createDualTransport(
   room: string,
@@ -106,17 +99,22 @@ export function createDualTransport(
   let lastRelay = 0;
 
   const txBuf = new ArrayBuffer(FRAME_BYTES);
+  const txBytes = new Uint8Array(txBuf);
   const txView = new DataView(txBuf);
   const rx: PocketFrame = { type: 1, flags: 0, seq: 0, a: 0, b: 0, c: 0, d: 0 };
 
   let bc: BroadcastChannel | null = null;
   let es: EventSource | null = null;
+  let mqttWs: WebSocket | null = null;
+  let mqttReady = false;
+  let mqttPing: ReturnType<typeof setInterval> | null = null;
   let pc: RTCPeerConnection | null = null;
   let dc: RTCDataChannel | null = null;
 
-  const trackers = new Set<WebSocket>();
-  const pendingPCs = new Map<string, RTCPeerConnection>();
-  const timers: ReturnType<typeof setInterval>[] = [];
+  const other = role === 'host' ? 'phone' : 'host';
+  const topicSub = `wp/${room}/${role}/#`;
+  const topicSigOut = `wp/${room}/${other}/s`;
+  const topicFrameOut = `wp/${room}/${other}/f`;
 
   const iceServers = opts.iceServers ?? DEFAULT_ICE;
   const sig = `${opts.signalUrl ?? '/__pocket/signal'}?room=${encodeURIComponent(room)}&role=${role}`;
@@ -135,8 +133,14 @@ export function createDualTransport(
     cb.onFrame(rx, k);
   };
 
-  const post = (body: object) => {
-    if (!dead && typeof fetch !== 'undefined') {
+  const sendSig = (body: object) => {
+    if (dead) return;
+    if (mqttWs && mqttReady && mqttWs.readyState === WebSocket.OPEN) {
+      try {
+        mqttWs.send(mPub(topicSigOut, TE.encode(JSON.stringify(body))));
+      } catch {}
+    }
+    if (es && typeof fetch !== 'undefined') {
       fetch(sig, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -146,49 +150,68 @@ export function createDualTransport(
     }
   };
 
-  const closeTrackers = () => {
-    for (const t of timers.splice(0)) clearInterval(t);
-    for (const ws of trackers) {
-      try { ws.close(); } catch {}
-    }
-    trackers.clear();
-  };
-
-  const bindDC = (ch: RTCDataChannel, ownerPc?: RTCPeerConnection) => {
+  const bindDC = (ch: RTCDataChannel) => {
     ch.binaryType = 'arraybuffer';
     ch.onopen = () => {
       if (dead) return;
-      if (dc && dc !== ch && dc.readyState === 'open') {
-        try { ch.close(); } catch {}
-        return;
-      }
       dc = ch;
-      if (ownerPc) pc = ownerPc;
-      for (const [k, p] of pendingPCs) {
-        if (p !== pc) {
-          try { p.close(); } catch {}
-          pendingPCs.delete(k);
-        }
-      }
-      closeTrackers();
       set('connected', 'webrtc');
     };
     ch.onclose = () => {
       if (dc === ch && kind === 'webrtc') {
         dc = null;
-        set('waiting', bc ? 'broadcast' : 'none');
+        set(mqttReady ? 'connected' : 'waiting', mqttReady ? 'signal' : bc ? 'broadcast' : 'none');
       }
     };
     ch.onmessage = (e) => e.data instanceof ArrayBuffer && decodeFrame(e.data, rx) && deliver('webrtc');
   };
 
-  const getLocalPC = () => {
+  const getPC = () => {
     if (typeof RTCPeerConnection === 'undefined') return null;
     if (pc) return pc;
     pc = new RTCPeerConnection({ iceServers });
-    pc.onicecandidate = (e) => e.candidate && post({ t: 'ice', c: e.candidate.toJSON() });
-    pc.ondatachannel = (e) => bindDC(e.channel, pc!);
+    pc.onicecandidate = (e) => e.candidate && sendSig({ t: 'ice', c: e.candidate.toJSON() });
+    pc.ondatachannel = (e) => bindDC(e.channel);
     return pc;
+  };
+
+  const handleSigMsg = async (m: Record<string, unknown>) => {
+    const t = m.t ?? m.type;
+    if (t === 'hi' || (t === 'peer-join' && m.role !== role) || (t === 'pr' && role === 'host')) {
+      set('connected', 'signal');
+      if (t === 'hi' && !m.ack) sendSig({ t: 'hi', ack: 1 });
+      if (role === 'host') {
+        const c = getPC();
+        if (!c) return;
+        if (!dc) bindDC(c.createDataChannel('pocket', { ordered: false, maxRetransmits: 0 }));
+        if (c.signalingState === 'stable') {
+          try {
+            const o = await c.createOffer();
+            await c.setLocalDescription(o);
+            sendSig({ t: 'off', s: { type: o.type, sdp: o.sdp ?? '' } });
+          } catch {}
+        }
+      } else if (t === 'peer-join') {
+        sendSig({ t: 'pr' });
+      }
+    } else if (t === 'off' && role === 'phone') {
+      const c = getPC();
+      if (!c) return;
+      try {
+        await c.setRemoteDescription(m.s as RTCSessionDescriptionInit);
+        const a = await c.createAnswer();
+        await c.setLocalDescription(a);
+        sendSig({ t: 'ans', s: { type: a.type, sdp: a.sdp ?? '' } });
+      } catch {}
+    } else if (t === 'ans' && role === 'host' && pc) {
+      if (pc.signalingState === 'have-local-offer') {
+        pc.setRemoteDescription(m.s as RTCSessionDescriptionInit).catch(() => {});
+      }
+    } else if (t === 'ice' && pc && m.c) {
+      pc.addIceCandidate(m.c as RTCIceCandidateInit).catch(() => {});
+    } else if (t === 'f' && decodeFrameCompact(m.d, rx)) {
+      deliver('signal');
+    }
   };
 
   // 1. Same-origin instant BroadcastChannel (embedded simulator / split-screen)
@@ -207,179 +230,114 @@ export function createDualTransport(
     bc.postMessage({ k: 0, r: role, a: 1 });
   }
 
-  // 2. Zero-backend public WebRTC tracker signaling (works on Cloudflare Pages / static hosts / 5G!)
-  const startTrackerSignaling = () => {
-    if (dead || typeof WebSocket === 'undefined' || typeof RTCPeerConnection === 'undefined') return;
+  // 2. Zero-backend Binary MQTT-over-WSS signaling + automatic WebRTC P2P upgrade & fallback relay
+  const startMqttRelay = (brokerIdx = 0) => {
+    if (dead || typeof WebSocket === 'undefined') return;
     const urls = opts.trackers ?? DEFAULT_TRACKERS;
-    const info_hash = toInfoHash(room);
-    const peer_id = randId(role === 'host' ? '-WP01H-' : '-WP01P-');
+    const url = urls[brokerIdx % urls.length];
+    try {
+      const ws = new WebSocket(url, 'mqtt');
+      ws.binaryType = 'arraybuffer';
+      mqttWs = ws;
+      mqttReady = false;
+      const cid = `wp_${role[0]}_${Math.random().toString(36).slice(2, 10)}`;
 
-    let phoneOfferPromise: Promise<{ offer_id: string; offer: RTCSessionDescriptionInit }> | null = null;
-    const makePhoneOffer = () => {
-      const offer_id = randId('of');
-      const c = new RTCPeerConnection({ iceServers });
-      const ch = c.createDataChannel('pocket', { ordered: false, maxRetransmits: 0 });
-      bindDC(ch, c);
-      pendingPCs.set(offer_id, c);
-      // Keep up to 3 recent offers alive so in-flight answers are never dropped
-      if (pendingPCs.size > 3) {
-        const oldest = pendingPCs.keys().next().value;
-        if (oldest && oldest !== offer_id) {
-          try { pendingPCs.get(oldest)?.close(); } catch {}
-          pendingPCs.delete(oldest);
+      const failTimer = setTimeout(() => {
+        if (!mqttReady && !dead && mqttWs === ws) {
+          try { ws.close(); } catch {}
         }
-      }
-      return c
-        .createOffer()
-        .then((o) => c.setLocalDescription(o))
-        .then(() => waitIce(c, 750))
-        .then(() => ({ offer_id, offer: plainSdp(c.localDescription!) }));
-    };
+      }, 4500);
 
-    if (role === 'phone') phoneOfferPromise = makePhoneOffer();
+      ws.onopen = () => {
+        if (dead) return;
+        ws.send(mConnect(cid));
+      };
 
-    const announceOn = (ws: WebSocket) => {
-      if (dead || ws.readyState !== WebSocket.OPEN || dc?.readyState === 'open') return;
-      if (role === 'host') {
-        ws.send(JSON.stringify({ action: 'announce', info_hash, peer_id, numwant: 5, uploaded: 0, downloaded: 0, left: 1 }));
-      } else if (phoneOfferPromise) {
-        phoneOfferPromise
-          .then(({ offer_id, offer }) => {
-            if (dead || ws.readyState !== WebSocket.OPEN || dc?.readyState === 'open') return;
-            set('connecting', 'webrtc');
-            ws.send(
-              JSON.stringify({
-                action: 'announce',
-                info_hash,
-                peer_id,
-                numwant: 5,
-                uploaded: 0,
-                downloaded: 0,
-                left: 1,
-                offers: [{ offer_id, offer }],
-              })
-            );
-          })
-          .catch(() => {});
-      }
-    };
+      ws.onmessage = (ev) => {
+        if (dead || !(ev.data instanceof ArrayBuffer)) return;
+        const u = new Uint8Array(ev.data);
+        let pos = 0;
+        while (pos < u.length) {
+          const hdr = u[pos++];
+          let rem = 0;
+          let mult = 1;
+          let b = 0;
+          do {
+            if (pos >= u.length) return;
+            b = u[pos++];
+            rem += (b & 127) * mult;
+            mult *= 128;
+          } while (b & 128);
+          const end = pos + rem;
+          if (end > u.length) return;
 
-    for (const url of urls) {
-      try {
-        const ws = new WebSocket(url);
-        trackers.add(ws);
-        ws.onopen = () => announceOn(ws);
-        ws.onmessage = async (ev) => {
-          if (dead || dc?.readyState === 'open') return;
-          let m: Record<string, unknown>;
-          try {
-            m = JSON.parse(String(ev.data));
-          } catch {
-            return;
-          }
-          if (role === 'host' && m.offer && m.peer_id && m.offer_id) {
-            if (state !== 'connected') set('connecting', 'webrtc');
-            const oid = String(m.offer_id);
-            if (pendingPCs.has(oid)) return;
-            const c = new RTCPeerConnection({ iceServers });
-            pendingPCs.set(oid, c);
-            c.ondatachannel = (e) => bindDC(e.channel, c);
-            try {
-              await c.setRemoteDescription(m.offer as RTCSessionDescriptionInit);
-              const ans = await c.createAnswer();
-              await c.setLocalDescription(ans);
-              await waitIce(c, 750);
-              if (!dead && ws.readyState === WebSocket.OPEN && c.localDescription) {
-                ws.send(
-                  JSON.stringify({
-                    action: 'announce',
-                    info_hash,
-                    peer_id,
-                    to_peer_id: m.peer_id,
-                    offer_id: oid,
-                    answer: plainSdp(c.localDescription),
-                  })
-                );
+          if (hdr === 0x20) {
+            // CONNACK -> subscribe to room/<role>/#
+            ws.send(mSub(1, topicSub));
+          } else if (hdr === 0x90) {
+            // SUBACK -> ready! Say hello to peer immediately
+            clearTimeout(failTimer);
+            mqttReady = true;
+            if (role === 'phone' && state === 'waiting') set('connecting', 'signal');
+            sendSig({ t: 'hi' });
+            if (mqttPing) clearInterval(mqttPing);
+            mqttPing = setInterval(() => {
+              if (!dead && ws.readyState === WebSocket.OPEN) {
+                try { ws.send(new Uint8Array([0xc0, 0])); } catch {}
+                if (role === 'phone' && state !== 'connected') sendSig({ t: 'hi' });
               }
-            } catch {
-              try { c.close(); } catch {}
-              pendingPCs.delete(oid);
-            }
-          } else if (role === 'phone' && m.answer && m.offer_id) {
-            const target = pendingPCs.get(String(m.offer_id));
-            if (target && target.signalingState === 'have-local-offer') {
-              target.setRemoteDescription(m.answer as RTCSessionDescriptionInit).catch(() => {});
+            }, 3500);
+          } else if ((hdr & 0xf0) === 0x30) {
+            // PUBLISH -> route raw 20-byte frame or JSON signaling
+            const tLen = (u[pos] << 8) | u[pos + 1];
+            const topic = TD.decode(u.subarray(pos + 2, pos + 2 + tLen));
+            const pStart = pos + 2 + tLen + (hdr & 6 ? 2 : 0);
+            const payload = u.subarray(pStart, end);
+            if (topic.endsWith('/f')) {
+              if (decodeFrame(payload, rx)) deliver('signal');
+            } else if (topic.endsWith('/s')) {
+              try {
+                handleSigMsg(JSON.parse(TD.decode(payload)));
+              } catch {}
             }
           }
-        };
-        ws.onerror = () => {};
-      } catch {}
-    }
-
-    // Periodic re-announce until WebRTC DataChannel opens (never kills in-flight offers!)
-    const intervalMs = role === 'phone' ? 7000 : 25000;
-    timers.push(
-      setInterval(() => {
-        if (dead || dc?.readyState === 'open') return;
-        if (role === 'phone') {
-          phoneOfferPromise = makePhoneOffer();
+          pos = end;
         }
-        for (const ws of trackers) announceOn(ws);
-      }, intervalMs)
-    );
+      };
+
+      ws.onclose = () => {
+        clearTimeout(failTimer);
+        if (mqttPing) { clearInterval(mqttPing); mqttPing = null; }
+        if (mqttWs === ws) {
+          mqttWs = null;
+          mqttReady = false;
+          if (!dead && dc?.readyState !== 'open') {
+            setTimeout(() => startMqttRelay(brokerIdx + 1), 1200);
+          }
+        }
+      };
+
+      ws.onerror = () => {};
+    } catch {}
   };
 
-  // 3. Local Vite/custom HTTP+SSE signaling (active on LAN dev or when custom signalUrl is given)
+  // 3. Local Vite/custom HTTP+SSE signaling (LAN dev) OR zero-backend WSS relay (production/static)
   if (!opts.localOnly && typeof location !== 'undefined' && location.protocol.startsWith('http')) {
     const useLocalSse = Boolean(opts.signalUrl) || (isLocalHost() && !opts.trackers);
     if (useLocalSse && typeof EventSource !== 'undefined') {
       try {
         es = new EventSource(sig);
-        es.onmessage = async (e) => {
+        es.onmessage = (e) => {
           if (dead || !e.data) return;
-          let m: Record<string, unknown>;
           try {
-            m = JSON.parse(e.data);
-          } catch {
-            return;
-          }
-          const t = m.t ?? m.type;
-          if ((t === 'peer-join' && m.role !== role) || (t === 'pr' && role === 'host')) {
-            set('connecting', 'signal');
-            if (role === 'host') {
-              const c = getLocalPC();
-              if (!c) return;
-              if (!dc) bindDC(c.createDataChannel('pocket', { ordered: false, maxRetransmits: 0 }), c);
-              try {
-                const o = await c.createOffer();
-                await c.setLocalDescription(o);
-                post({ t: 'off', s: o });
-              } catch {}
-            } else {
-              post({ t: 'pr' });
-            }
-          } else if (t === 'off' && role === 'phone') {
-            const c = getLocalPC();
-            if (!c) return;
-            try {
-              await c.setRemoteDescription(m.s as RTCSessionDescriptionInit);
-              const a = await c.createAnswer();
-              await c.setLocalDescription(a);
-              post({ t: 'ans', s: a });
-            } catch {}
-          } else if (t === 'ans' && role === 'host' && pc) {
-            pc.setRemoteDescription(m.s as RTCSessionDescriptionInit).catch(() => {});
-          } else if (t === 'ice' && pc && m.c) {
-            pc.addIceCandidate(m.c as RTCIceCandidateInit).catch(() => {});
-          } else if (t === 'f' && decodeFrameCompact(m.d, rx)) {
-            deliver('signal');
-          }
+            handleSigMsg(JSON.parse(e.data));
+          } catch {}
         };
       } catch {
         es = null;
       }
     } else {
-      startTrackerSignaling();
+      startMqttRelay(0);
     }
   }
 
@@ -394,11 +352,23 @@ export function createDualTransport(
         } catch {}
       }
       bc?.postMessage({ k: 1, r: role, b: txBuf.slice(0) });
+      if (mqttWs && mqttReady && mqttWs.readyState === WebSocket.OPEN) {
+        const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+        // Control/sync/haptic/release/crossed-detent frames go immediately; smooth drags coalesce at ~35fps
+        const urgent = frame.type >= 4 || (frame.flags & 1) === 0 || (frame.type === 1 && (frame.flags & 1) === 1);
+        if (urgent || now - lastRelay >= 28) {
+          lastRelay = now;
+          try {
+            mqttWs.send(mPub(topicFrameOut, txBytes));
+          } catch {}
+        }
+        return;
+      }
       if (es && (kind === 'signal' || (role === 'phone' && !dc))) {
         const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
         if (frame.type >= 4 || now - lastRelay >= 14) {
           lastRelay = now;
-          post({ t: 'f', d: encodeFrameCompact(frame) });
+          sendSig({ t: 'f', d: encodeFrameCompact(frame) });
         }
       }
     },
@@ -406,14 +376,13 @@ export function createDualTransport(
     getTransport: () => kind,
     destroy() {
       dead = true;
-      closeTrackers();
-      for (const [, p] of pendingPCs) { try { p.close(); } catch {} }
-      pendingPCs.clear();
+      if (mqttPing) clearInterval(mqttPing);
+      mqttWs?.close();
       bc?.close();
       es?.close();
       dc?.close();
       pc?.close();
-      bc = es = dc = pc = null;
+      mqttWs = bc = es = dc = pc = null;
     },
   };
 }
