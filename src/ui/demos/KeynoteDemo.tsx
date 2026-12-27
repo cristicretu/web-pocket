@@ -1,4 +1,5 @@
 import React, { useEffect, useRef } from 'react';
+import { PocketMark } from '../PocketMark';
 
 export interface KeynoteDemoProps {
   slideIndex: number;
@@ -121,25 +122,10 @@ export const KeynoteDemo: React.FC<KeynoteDemoProps> = ({
   return (
     <div className="keynote-deck" data-demo="keynote" data-fullbleed={fullBleed}>
       <div className="keynote-viewport">
-        {/* Slide 1: Architectural Hero Slide with Subtle Debossed 24-Tick Radial Emblem */}
+        {/* Slide 1: Architectural Hero Slide with Original web-pocket Emblem */}
         <div className="slide slide-light" data-pos={idx === 0 ? 'active' : idx > 0 ? 'prev' : 'next'}>
-          <svg className="slide-bg-ring" viewBox="0 0 420 420" fill="none" aria-hidden="true">
-            <circle cx="210" cy="210" r="168" stroke="rgba(17,17,16,0.045)" strokeWidth="1" />
-            {Array.from({ length: 24 }, (_, i) => (
-              <line
-                key={i}
-                x1="210"
-                y1={i % 6 === 0 ? 18 : 26}
-                x2="210"
-                y2="40"
-                stroke={i === 0 ? 'rgba(255,79,0,0.45)' : 'rgba(17,17,16,0.08)'}
-                strokeWidth={i % 6 === 0 ? 2 : 1.2}
-                strokeLinecap="round"
-                transform={`rotate(${i * 15} 210 210)`}
-              />
-            ))}
-          </svg>
           <div className="slide-hero">
+            <PocketMark size={64} color="#111110" accent="#ff4f00" className="slide-pocket-mark" />
             <h1 className="slide-h1">web-pocket</h1>
             <p className="slide-lead">Your iPhone is a controller.</p>
           </div>

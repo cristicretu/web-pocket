@@ -30,8 +30,8 @@ const rand = () => {
 const CHORDS = [
   { start: 0.0, end: 5.4, freqs: [174.61, 220.0, 261.63, 329.63, 392.0] },
   { start: 5.4, end: 9.0, freqs: [130.81, 196.0, 246.94, 293.66, 329.63] },
-  { start: 9.0, end: 12.6, freqs: [146.83, 220.0, 261.63, 329.63, 349.23] },
-  { start: 12.6, end: 16.0, freqs: [174.61, 220.0, 261.63, 329.63, 523.25] },
+  { start: 9.0, end: 12.4, freqs: [146.83, 220.0, 261.63, 329.63, 349.23] },
+  { start: 12.4, end: 17.5, freqs: [174.61, 220.0, 261.63, 329.63, 523.25] },
 ];
 
 for (const chord of CHORDS) {
@@ -50,7 +50,7 @@ for (const chord of CHORDS) {
       // Smooth crossfade envelope
       const fadeIn = Math.min(1, Math.max(0, (t - chord.start + 0.15) / 0.55));
       const fadeOut = Math.min(1, Math.max(0, (chord.end + 0.25 - t) / 0.65));
-      const masterFadeOut = t > 14.8 ? Math.max(0, (16.0 - t) / 1.2) : 1;
+      const masterFadeOut = t > 16.1 ? Math.max(0, (17.5 - t) / 1.4) : 1;
       const env = fadeIn * fadeOut * masterFadeOut;
 
       // Subtle turntable pitch-bend vibrato during Act IV (9.2..12.1s)!
@@ -98,10 +98,18 @@ const SPECS = {
   whoosh: [
     { type: 'whoosh', f0: 240, f1: 980, dur: 0.34, amp: 0.14, delay: -0.08, pan: 0.0 },
   ],
+  flick: [
+    { type: 'whoosh', f0: 420, f1: 1800, dur: 0.16, amp: 0.24, delay: 0, pan: 0.28 },
+    { type: 'tri', f0: 680, f1: 1120, dur: 0.032, amp: 0.34, delay: 0.01, pan: 0.24 },
+  ],
+  land: [
+    { type: 'sine', f0: 195, f1: 88, dur: 0.055, amp: 0.44, delay: 0, pan: -0.22 },
+    { type: 'noise', f0: 2400, f1: 900, dur: 0.022, amp: 0.16, delay: 0, pan: -0.22 },
+  ],
   end_chime: [
-    { type: 'sine', f0: 523.25, f1: 523.25, dur: 0.65, amp: 0.22, delay: 0, pan: -0.15 },
-    { type: 'sine', f0: 659.25, f1: 659.25, dur: 0.72, amp: 0.18, delay: 0.045, pan: 0.15 },
-    { type: 'sine', f0: 1046.5, f1: 1046.5, dur: 0.85, amp: 0.14, delay: 0.09, pan: 0.0 },
+    { type: 'sine', f0: 523.25, f1: 523.25, dur: 0.72, amp: 0.2, delay: 0, pan: -0.14 },
+    { type: 'sine', f0: 659.25, f1: 659.25, dur: 0.82, amp: 0.17, delay: 0.05, pan: 0.14 },
+    { type: 'sine', f0: 1046.5, f1: 1046.5, dur: 0.95, amp: 0.13, delay: 0.1, pan: 0.0 },
   ],
 };
 

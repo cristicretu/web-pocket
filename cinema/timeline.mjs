@@ -1,25 +1,43 @@
 /**
- * Single deterministic 60fps timeline for the 16.0s (960-frame) web-pocket cinema film.
- * Drives capture.mjs (desktop + phone frames), studio.html (camera + 3D WebRTC arcs),
- * and compose_audio.mjs (frame-exact 48kHz hardware foley + harmonic bed).
+ * Single deterministic 60fps timeline for the 17.5s (1050-frame) web-pocket cinema film.
+ * Acts:
+ *   I   (0.00-2.20s): Macro QR scan -> lock click -> 3D WebRTC arc launch -> rack focus to Keynote
+ *   II  (2.20-5.40s): Keynote clicker + glowing orange laser beam across slides
+ *   III (5.40-9.00s): Studio-HDRI WebGL 3D ceramic-titanium sculpture + 3D trackball orbit
+ *   IV  (9.00-12.40s): Braun / TE machined vinyl deck + bouncing VU meter + 24-detent dial
+ *   V   (12.40-15.05s): Cross-screen Spatial Card Throw — flick 3 cards OFF iPhone ONTO desktop!
+ *   VI  (15.05-17.50s): Clean matte charcoal end card with animated pocket + peeking phone + haptic arcs
  */
 
 export const FPS = 60;
-export const TOTAL_SECONDS = 16.0;
-export const TOTAL_FRAMES = Math.round(FPS * TOTAL_SECONDS); // 960 frames
-export const CAPTURE_END_FRAME = Math.round(14.55 * FPS); // 873 frames (rest is pure endcard)
+export const TOTAL_SECONDS = 17.5;
+export const TOTAL_FRAMES = Math.round(FPS * TOTAL_SECONDS); // 1050 frames
+export const CAPTURE_END_FRAME = Math.round(15.15 * FPS); // 909 frames (rest is pure endcard)
 
 const clamp = (x, a = 0, b = 1) => Math.max(a, Math.min(b, x));
 const easeInOut = (t) => {
   const x = clamp(t);
   return x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
 };
+const easeOutCubic = (t) => 1 - Math.pow(1 - clamp(t), 3);
+const easeOutBack = (t) => {
+  const x = clamp(t);
+  const c1 = 1.15;
+  const c3 = c1 + 1;
+  return 1 + c3 * Math.pow(x - 1, 3) + c1 * Math.pow(x - 1, 2);
+};
 
-// Precompute the entire 960-frame state & exact audio event log deterministically!
+// 3 rapid cross-screen card flicks from iPhone -> Desktop!
+const THROWS = [
+  { id: 0, kind: 'alpine', startDrag: 12.56, launchT: 12.82, landX: 0.28, landY: 0.50, landRot: -6.5 },
+  { id: 1, kind: 'studio', startDrag: 13.18, launchT: 13.44, landX: 0.51, landY: 0.46, landRot: 4.2 },
+  { id: 2, kind: 'spec',   startDrag: 13.80, launchT: 14.06, landX: 0.73, landY: 0.54, landRot: -3.6 },
+];
+
 export function buildTimeline() {
   const frames = [];
   const audioEvents = [];
-  const pulseTimes = []; // exact timestamps when glowing photon packets shoot across the 3D arc
+  const pulseTimes = [];
 
   let deckAngle = 0;
   let deckVel = 0;
@@ -34,15 +52,9 @@ export function buildTimeline() {
   let orbitVy = 0;
   let orbitVp = 0;
 
-  let opticsX = 0.5;
-  let opticsY = 0.46;
-  let opticsVx = 0;
-  let opticsVy = 0;
-  let lastOpticsNotch = 5;
-
   const laserHist = [];
 
-  // Key landmark audio events
+  // Key landmark audio + 3D arc pulse events
   audioEvents.push({ t: 0.65, kind: 'lock', pitch: 1.0 });
   pulseTimes.push(0.65);
 
@@ -60,27 +72,32 @@ export function buildTimeline() {
   audioEvents.push({ t: 9.02, kind: 'switch', pitch: 1.04 });
   pulseTimes.push(9.02);
 
-  audioEvents.push({ t: 12.6, kind: 'whoosh', pitch: 1.06 });
-  audioEvents.push({ t: 12.62, kind: 'switch', pitch: 1.0 });
-  pulseTimes.push(12.62);
+  audioEvents.push({ t: 12.4, kind: 'whoosh', pitch: 1.05 });
+  audioEvents.push({ t: 12.42, kind: 'switch', pitch: 1.02 });
+  pulseTimes.push(12.42);
 
-  audioEvents.push({ t: 14.32, kind: 'end_chime', pitch: 1.0 });
+  // Throw flick + air flight + tactile land thud for all 3 cards!
+  for (let i = 0; i < THROWS.length; i++) {
+    const th = THROWS[i];
+    audioEvents.push({ t: th.launchT - 0.04, kind: 'flick', pitch: 0.96 + i * 0.07 });
+    pulseTimes.push(th.launchT);
+    audioEvents.push({ t: th.launchT + 0.22, kind: 'land', pitch: 0.95 + i * 0.06 });
+  }
+
+  audioEvents.push({ t: 15.18, kind: 'end_chime', pitch: 1.0 });
 
   const dt = 1 / FPS;
 
   for (let f = 0; f < TOTAL_FRAMES; f++) {
     const t = f / FPS;
 
-    // 1. Pairing stage (0.00 -> 0.65s scanning, 0.65 -> 0.98s locked, >= 0.98s hidden)
     const pairingStage = t < 0.65 ? 'scanning' : t < 0.98 ? 'locked' : 'hidden';
 
-    // 2. Active demo world
     let demo = 'keynote';
     if (t >= 5.4 && t < 9.0) demo = 'orbit';
-    else if (t >= 9.0 && t < 12.6) demo = 'turntable';
-    else if (t >= 12.6) demo = 'optics';
+    else if (t >= 9.0 && t < 12.4) demo = 'turntable';
+    else if (t >= 12.4) demo = 'throw';
 
-    // 3. Keynote slides + glowing laser + finger
     let slideIndex = 0;
     if (t >= 2.35 && t < 4.15) slideIndex = 1;
     else if (t >= 4.15) slideIndex = 2;
@@ -105,7 +122,6 @@ export function buildTimeline() {
           pressed: t >= 2.32 && t <= 2.44,
         };
       } else if (t >= 2.62 && t < 3.82) {
-        // Circle around "120 Hz" cleanly on Slide 2
         const u = (t - 2.62) / 1.2;
         const ang = u * Math.PI * 2.1 - Math.PI * 0.5;
         const lx = 0.5 + Math.cos(ang) * 0.165;
@@ -129,9 +145,7 @@ export function buildTimeline() {
         finger = { x: 22 + lx * 224, y: 126 + ly * 288, visible: true, pressed: true };
       }
 
-      if (laser.active) {
-        laserHist.push({ x: laser.x, y: laser.y, t });
-      }
+      if (laser.active) laserHist.push({ x: laser.x, y: laser.y, t });
       while (laserHist.length > 0 && t - laserHist[0].t > 0.34) laserHist.shift();
     } else {
       laserHist.length = 0;
@@ -143,7 +157,7 @@ export function buildTimeline() {
       alpha: clamp(1 - (t - pt.t) / 0.34),
     }));
 
-    // 4. WebGL 3D Sculpture Orbit (5.40 -> 9.00s)
+    // ACT III: WebGL 3D Sculpture Orbit
     if (demo === 'orbit') {
       if (t >= 5.6 && t < 8.35) {
         const p = (t - 5.6) / 2.75;
@@ -153,8 +167,8 @@ export function buildTimeline() {
         const dy = ty - prevOrbitY;
         prevOrbitX = tx;
         prevOrbitY = ty;
-        orbitVy = orbitVy * 0.55 + (dx * 6.8) / dt * 0.45;
-        orbitVp = orbitVp * 0.55 + (dy * 3.4) / dt * 0.45;
+        orbitVy = orbitVy * 0.55 + ((dx * 6.8) / dt) * 0.45;
+        orbitVp = orbitVp * 0.55 + ((dy * 3.4) / dt) * 0.45;
         orbitYaw += dx * 6.8;
         orbitPitch += dy * 3.4;
         finger = {
@@ -165,28 +179,24 @@ export function buildTimeline() {
         };
         if (f % 16 === 0) pulseTimes.push(t);
       } else if (t >= 8.35) {
-        // Silky inertial coasting
         const decay = Math.exp(-3.4 * dt);
         orbitVy *= decay;
         orbitVp *= decay;
         orbitYaw += orbitVy * dt;
         orbitPitch += orbitVp * dt;
-        finger = null;
       }
     }
 
-    // 5. Braun Turntable + 24-Detent Jog Wheel (9.00 -> 12.60s)
+    // ACT IV: Braun Turntable + 24-Detent Jog Wheel
     let deckDragging = false;
     if (demo === 'turntable') {
-      if (t >= 9.22 && t < 11.95) {
+      if (t >= 9.2 && t < 11.75) {
         deckDragging = true;
-        const p = (t - 9.22) / 2.73;
-        let targetAngle;
-        if (p < 0.72) {
-          targetAngle = 255 * easeInOut(p / 0.72);
-        } else {
-          targetAngle = 255 - 75 * easeInOut((p - 0.72) / 0.28);
-        }
+        const p = (t - 9.2) / 2.55;
+        const targetAngle =
+          p < 0.72
+            ? 240 * easeInOut(p / 0.72)
+            : 240 - 65 * easeInOut((p - 0.72) / 0.28);
         const delta = targetAngle - prevDeckTarget;
         prevDeckTarget = targetAngle;
         deckAngle += delta;
@@ -200,17 +210,14 @@ export function buildTimeline() {
           visible: true,
           pressed: true,
         };
-      } else if (t >= 11.95) {
-        // Magnetic notch snap + viscous decay
+      } else if (t >= 11.75) {
         const targetNotch = Math.round(deckAngle / 15) * 15;
         const dist = targetNotch - deckAngle;
-        deckVel = (deckVel * Math.exp(-5.4 * dt)) + (dist / 360) * 14 * dt;
+        deckVel = deckVel * Math.exp(-5.4 * dt) + (dist / 360) * 14 * dt;
         deckAngle += deckVel * 360 * dt;
-        finger = null;
       }
 
-      // Hysteresis detent detection -> exact mechanical clicks + 3D arc photon pulses!
-      if (Math.abs(deckAngle - deckDetent * 15) > 7.5 + 2.4) {
+      if (Math.abs(deckAngle - deckDetent * 15) > 9.9) {
         deckDetent = Math.round(deckAngle / 15);
         const isMajor = ((deckDetent % 6) + 6) % 6 === 0;
         const pitch = 0.94 + Math.min(0.28, Math.abs(deckVel) * 0.16);
@@ -220,39 +227,56 @@ export function buildTimeline() {
       deckPhase += 0.045 + Math.min(2.6, Math.abs(deckVel)) * 0.24;
     }
 
-    // 6. Optical Glass Loupe + Split Grade (12.60 -> 14.55s)
-    if (demo === 'optics') {
-      if (t >= 12.75 && t < 14.05) {
-        const p = (t - 12.75) / 1.3;
-        let tx, ty;
-        if (p < 0.45) {
-          const u = easeInOut(p / 0.45);
-          tx = 0.5 - 0.26 * u;
-          ty = 0.46 - 0.09 * u;
-        } else {
-          const u = easeInOut((p - 0.45) / 0.55);
-          tx = 0.24 + 0.42 * u;
-          ty = 0.37 + 0.1 * u;
-        }
-        opticsVx = (tx - opticsX) / dt;
-        opticsVy = (ty - opticsY) / dt;
-        opticsX = tx;
-        opticsY = ty;
-        finger = { x: 20 + opticsX * 228, y: 96 + opticsY * 372, visible: true, pressed: true };
+    // ACT V: Cross-Screen Spatial Card Throw (iPhone -> Desktop!)
+    let phoneThrow = { topIndex: 0, dragX: 0, dragY: 0, rot: 0 };
+    const thrownCards = [];
 
-        const notch = Math.round(opticsX * 10);
-        if (notch !== lastOpticsNotch) {
-          lastOpticsNotch = notch;
-          audioEvents.push({ t, kind: 'detent', pitch: 0.9 + opticsX * 0.2 });
-          pulseTimes.push(t);
+    if (demo === 'throw') {
+      // Determine current top card on phone and whether it's mid-flick off the left edge
+      let topIdx = 0;
+      for (const th of THROWS) {
+        if (t >= th.launchT + 0.1) topIdx = th.id + 1;
+      }
+      phoneThrow.topIndex = topIdx;
+
+      const activeTh = THROWS.find((th) => t >= th.startDrag && t < th.launchT + 0.1);
+      if (activeTh) {
+        phoneThrow.topIndex = activeTh.id;
+        if (t < activeTh.launchT) {
+          // Finger drags card rapidly left across iPhone screen
+          const u = easeInOut((t - activeTh.startDrag) / (activeTh.launchT - activeTh.startDrag));
+          const dx = -170 * u;
+          const dy = -18 * Math.sin(u * Math.PI);
+          phoneThrow.dragX = dx;
+          phoneThrow.dragY = dy;
+          phoneThrow.rot = dx * 0.085;
+          finger = { x: 162 + dx * 0.82, y: 286 + dy, visible: true, pressed: true };
+        } else {
+          // Card shoots completely off the left edge of the iPhone screen!
+          const u = clamp((t - activeTh.launchT) / 0.1);
+          phoneThrow.dragX = -170 - 170 * u;
+          phoneThrow.dragY = -12 * u;
+          phoneThrow.rot = -15 - 10 * u;
+          finger = null;
         }
-      } else if (t >= 14.05) {
-        const decay = Math.exp(-6.5 * dt);
-        opticsVx *= decay;
-        opticsVy *= decay;
-        opticsX = clamp(opticsX + opticsVx * dt, 0.08, 0.92);
-        opticsY = clamp(opticsY + opticsVy * dt, 0.14, 0.86);
-        finger = null;
+      }
+
+      // Compute every card that has launched onto the desktop table with spring settle
+      for (const th of THROWS) {
+        const flyT = t - (th.launchT + 0.03);
+        if (flyT < 0) continue;
+        const p = clamp(flyT / 0.44);
+        const move = easeOutBack(p);
+        const sc = 1.0 + 0.08 * (1 - easeOutCubic(p));
+        thrownCards.push({
+          id: th.id,
+          kind: th.kind,
+          x: 1.24 + (th.landX - 1.24) * move,
+          y: 0.48 + (th.landY - 0.48) * easeOutCubic(p),
+          rot: -18 + (th.landRot + 18) * easeOutCubic(p),
+          scale: sc,
+          opacity: clamp(flyT / 0.06),
+        });
       }
     }
 
@@ -265,7 +289,8 @@ export function buildTimeline() {
       laserTrail,
       orbit: { yaw: orbitYaw, pitch: orbitPitch, zoom: 1.0 },
       deck: { angle: deckAngle, velocity: deckVel, detent: deckDetent, phase: deckPhase, dragging: deckDragging },
-      optics: { x: opticsX, y: opticsY },
+      thrownCards,
+      phoneThrow,
       pairingStage,
       finger,
     });

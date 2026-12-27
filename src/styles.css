@@ -58,12 +58,18 @@ body,
   flex-shrink: 0;
 }
 
+.brand-lockup {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  justify-self: start;
+}
+
 .brand-name {
   font-size: 16px;
   font-weight: 600;
   letter-spacing: -0.028em;
   color: var(--ink);
-  justify-self: start;
 }
 
 .topbar-controls {
@@ -282,15 +288,8 @@ body,
   gap: 14px;
 }
 
-.slide-bg-ring {
-  position: absolute;
-  width: 420px;
-  height: 420px;
-  left: 50%;
-  top: 50%;
-  transform: translate(-50%, -50%);
-  pointer-events: none;
-  z-index: 1;
+.slide-pocket-mark {
+  margin-bottom: 4px;
 }
 
 .keynote-deck[data-fullbleed='true'] {
@@ -708,99 +707,156 @@ body,
   display: block;
 }
 
-/* ================= DEMO 4: OPTICAL GLASS LOUPE ================= */
-.optics-stage {
+/* ================= DEMO 4: CROSS-SCREEN SPATIAL CARD THROW ================= */
+.throw-stage {
   width: 100%;
+  height: 100%;
   display: flex;
   align-items: center;
   justify-content: center;
 }
 
-.optics-frame {
+.throw-surface {
   position: relative;
   width: 100%;
   aspect-ratio: 16 / 10;
   border-radius: 20px;
-  overflow: hidden;
+  background: #f8f8f5;
   border: 1px solid var(--border);
+  overflow: hidden;
   box-shadow:
     0 1px 2px rgba(0, 0, 0, 0.03),
-    0 20px 54px rgba(0, 0, 0, 0.075);
-  background: #161615;
+    0 20px 54px rgba(0, 0, 0, 0.06);
+  background-image: radial-gradient(rgba(17, 17, 16, 0.09) 1px, transparent 1px);
+  background-size: 24px 24px;
 }
 
-.optics-img {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  pointer-events: none;
-}
-
-.optics-split {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  width: 1.5px;
-  background: rgba(255, 255, 255, 0.9);
-  box-shadow: 0 0 12px rgba(0, 0, 0, 0.25);
-  pointer-events: none;
-}
-
-.optics-loupe {
-  position: absolute;
-  transform: translate(-50%, -50%);
-  border-radius: 50%;
-  border: 2px solid rgba(255, 255, 255, 0.92);
-  box-shadow:
-    0 0 0 1px rgba(17, 17, 16, 0.16),
-    0 16px 40px rgba(0, 0, 0, 0.34);
-  overflow: hidden;
-  pointer-events: none;
-  will-change: left, top;
-}
-
-.optics-loupe-lens {
-  position: absolute;
-  inset: 0;
-  background-repeat: no-repeat;
-}
-
-.optics-loupe-glint {
-  position: absolute;
-  inset: 0;
-  border-radius: 50%;
-  background: radial-gradient(
-    circle at 30% 24%,
-    rgba(255, 255, 255, 0.32) 0%,
-    rgba(255, 255, 255, 0.04) 38%,
-    rgba(0, 0, 0, 0.08) 100%
-  );
-  pointer-events: none;
-}
-
-.optics-loupe-cross {
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  width: 36px;
-  height: 36px;
-  transform: translate(-50%, -50%);
-}
-
-.optics-stage[data-fullbleed='true'] {
-  width: 100%;
-  height: 100%;
-}
-
-.optics-stage[data-fullbleed='true'] .optics-frame {
+.throw-stage[data-fullbleed='true'] .throw-surface {
   width: 100%;
   height: 100%;
   aspect-ratio: auto;
   border-radius: 0;
   border: 0;
   box-shadow: none;
+}
+
+.throw-empty {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: rgba(17, 17, 16, 0.22);
+  pointer-events: none;
+}
+
+.desktop-thrown-card {
+  position: absolute;
+  width: 310px;
+  height: 368px;
+  border-radius: 18px;
+  background: #ffffff;
+  padding: 10px;
+  box-shadow:
+    0 2px 6px rgba(0, 0, 0, 0.06),
+    0 18px 42px rgba(0, 0, 0, 0.14);
+  border: 1px solid rgba(17, 17, 16, 0.07);
+  will-change: transform, left, top;
+}
+
+.throw-card-inner {
+  width: 100%;
+  height: 100%;
+  border-radius: 11px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+
+.throw-card-photo img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.throw-card-orange {
+  background: #ff4f00;
+  color: #ffffff;
+  gap: 4px;
+}
+
+.throw-card-ink {
+  background: #141413;
+  color: #ffffff;
+  gap: 4px;
+}
+
+.tc-big {
+  font-size: 72px;
+  font-weight: 600;
+  letter-spacing: -0.045em;
+  line-height: 1;
+}
+
+.throw-card-inner[data-compact='true'] .tc-big {
+  font-size: 52px;
+}
+
+.tc-sub {
+  font-size: 14px;
+  font-weight: 500;
+  opacity: 0.78;
+}
+
+/* Phone Throw Stack */
+.phone-throw-deck {
+  position: relative;
+  width: 224px;
+  height: 310px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.phone-card {
+  position: absolute;
+  width: 204px;
+  height: 256px;
+  border-radius: 18px;
+  background: #ffffff;
+  padding: 8px;
+  border: 1px solid rgba(17, 17, 16, 0.09);
+  box-shadow:
+    0 2px 6px rgba(0, 0, 0, 0.05),
+    0 14px 32px rgba(0, 0, 0, 0.11);
+  will-change: transform;
+}
+
+.phone-card-under {
+  z-index: 1;
+  opacity: 0.92;
+}
+
+.phone-card-top {
+  z-index: 2;
+  cursor: grab;
+  touch-action: none;
+}
+
+.phone-card-top:active {
+  cursor: grabbing;
+}
+
+.throw-hint-arrow {
+  position: absolute;
+  bottom: -26px;
+  left: 50%;
+  transform: translateX(-50%);
+  color: rgba(17, 17, 16, 0.28);
+  pointer-events: none;
 }
 
 .capture-desktop-root {

@@ -24,12 +24,13 @@ const PREVIEW = process.argv.includes('--preview');
 
 const PREVIEW_FRAMES = [
   [18,  '01_macro_qr'],
-  [54,  '02_arc_launch'],
   [192, '03_keynote_laser'],
   [410, '04_3d_sculpture'],
   [630, '05_turntable_macro'],
-  [795, '06_optics_loupe'],
-  [918, '07_endcard'],
+  [808, '06_throw_midair'],
+  [866, '07_throw_spread'],
+  [924, '08_pocket_pop'],
+  [992, '09_pocket_endcard'],
 ];
 
 const MIME = {

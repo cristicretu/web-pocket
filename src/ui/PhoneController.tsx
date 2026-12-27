@@ -6,8 +6,16 @@ import {
   type PocketController,
 } from '../lib';
 import { TOTAL_SLIDES } from './demos/KeynoteDemo';
+import { CardFace, THROW_DECK } from './demos/ThrowDemo';
 
-export type DemoKind = 'keynote' | 'orbit' | 'turntable' | 'optics';
+export type DemoKind = 'keynote' | 'orbit' | 'turntable' | 'throw';
+
+export interface PhoneThrowState {
+  topIndex: number;   // index into THROW_DECK currently on top of phone
+  dragX: number;      // px offset (-260..120)
+  dragY: number;      // px offset (-140..140)
+  rot: number;        // deg
+}
 
 export interface PhoneControllerProps {
   room: string;
@@ -16,6 +24,7 @@ export interface PhoneControllerProps {
   orbitAngles?: { yaw: number; pitch: number };
   externalDial?: { angle: number; detent: number; dragging?: boolean } | null;
   externalScrub?: { x: number; y: number; active: boolean } | null;
+  externalThrow?: PhoneThrowState | null;
   standalone?: boolean;
   audio?: boolean;
   pairingStage?: 'hidden' | 'scanning' | 'locked';
@@ -34,6 +43,7 @@ export const PhoneController: React.FC<PhoneControllerProps> = ({
   orbitAngles,
   externalDial = null,
   externalScrub = null,
+  externalThrow = null,
   standalone = false,
   audio = false,
   pairingStage = 'hidden',
@@ -46,8 +56,14 @@ export const PhoneController: React.FC<PhoneControllerProps> = ({
   const [dialDetent, setDialDetent] = useState(0);
   const [dialDragging, setDialDragging] = useState(false);
   const [scrubPos, setScrubPos] = useState({ x: 0.5, y: 0.5, active: false });
-  const [localOrbit, setLocalOrbit] = useState({ yaw: 0.4, pitch: 0.3 });
+  const [localOrbit, setLocalOrbit] = useState({ yaw: 0.45, pitch: 0.28 });
   const [localSlide, setLocalSlide] = useState(slideIndex);
+  const [localThrow, setLocalThrow] = useState<PhoneThrowState>({
+    topIndex: 0,
+    dragX: 0,
+    dragY: 0,
+    rot: 0,
+  });
 
   const ctrlRef = useRef<PocketController | null>(null);
   const dialRef = useRef<HTMLDivElement | null>(null);
@@ -59,10 +75,13 @@ export const PhoneController: React.FC<PhoneControllerProps> = ({
   const lastAngle = useRef(0);
   const lastTime = useRef(0);
   const lastPt = useRef({ x: 0, y: 0 });
+  const startPt = useRef({ x: 0, y: 0 });
+  const throwVel = useRef({ vx: 0, vy: 0 });
   const inertiaRaf = useRef<number>(0);
 
   const displaySlide = standalone ? localSlide : slideIndex;
   const displayOrbit = orbitAngles ?? localOrbit;
+  const shownThrow = externalThrow ?? localThrow;
 
   useEffect(() => {
     const ctrl = createPocketController({
@@ -112,7 +131,6 @@ export const PhoneController: React.FC<PhoneControllerProps> = ({
     const cy = (size * dpr) / 2;
     const r = 104 * dpr;
 
-    // Matte ceramic sphere shading
     const grad = ctx.createRadialGradient(cx - r * 0.32, cy - r * 0.34, r * 0.08, cx, cy, r);
     grad.addColorStop(0, '#ffffff');
     grad.addColorStop(0.55, '#f2f2ee');
@@ -122,12 +140,10 @@ export const PhoneController: React.FC<PhoneControllerProps> = ({
     ctx.arc(cx, cy, r, 0, Math.PI * 2);
     ctx.fill();
 
-    // Hairline rim
     ctx.strokeStyle = 'rgba(17, 17, 16, 0.1)';
     ctx.lineWidth = 1 * dpr;
     ctx.stroke();
 
-    // Clip to sphere interior & draw rotating latitude/longitude wireframe arcs
     ctx.save();
     ctx.beginPath();
     ctx.arc(cx, cy, r - 1 * dpr, 0, Math.PI * 2);
@@ -145,7 +161,6 @@ export const PhoneController: React.FC<PhoneControllerProps> = ({
       return { u: cx + x1 * r, v: cy - y2 * r, z: z2 };
     };
 
-    // Longitude meridians
     for (let m = 0; m < 6; m++) {
       const lon = (m / 6) * Math.PI;
       ctx.beginPath();
@@ -164,7 +179,6 @@ export const PhoneController: React.FC<PhoneControllerProps> = ({
       ctx.stroke();
     }
 
-    // Equator + parallels
     for (const latDeg of [-40, 0, 40]) {
       const lat = (latDeg * Math.PI) / 180;
       ctx.beginPath();
@@ -183,7 +197,6 @@ export const PhoneController: React.FC<PhoneControllerProps> = ({
       ctx.stroke();
     }
 
-    // Front orange pole bead
     const pole = project(0, 0, 1);
     if (pole.z > -0.1) {
       ctx.fillStyle = '#ff4f00';
@@ -198,11 +211,8 @@ export const PhoneController: React.FC<PhoneControllerProps> = ({
   const stepSlide = (dir: 1 | -1) => {
     const ctrl = ctrlRef.current;
     if (!ctrl) return;
-    const ev = ctrl.dial.applyDelta(dir * 15, 16, performance.now());
-    ctrl.sendTurn(ev);
-    if (standalone) {
-      setLocalSlide((s) => (s + dir + TOTAL_SLIDES) % TOTAL_SLIDES);
-    }
+    ctrl.sendTurn(ctrl.dial.applyDelta(dir * 15, 16, performance.now()));
+    if (standalone) setLocalSlide((s) => (s + dir + TOTAL_SLIDES) % TOTAL_SLIDES);
     if (audio) playTactileClick('switch', dir > 0 ? 1.06 : 0.92);
   };
 
@@ -259,7 +269,7 @@ export const PhoneController: React.FC<PhoneControllerProps> = ({
     startDialInertia();
   };
 
-  // --- 2D TRACKPAD / LASER / 3D ORB GESTURE ---
+  // --- LASER & 3D ORB TRACKPAD ---
   const startScrubInertia = () => {
     cancelAnimationFrame(inertiaRaf.current);
     let prev = performance.now();
@@ -271,9 +281,7 @@ export const PhoneController: React.FC<PhoneControllerProps> = ({
       const ev = ctrl.scrub.stepInertia(dt, now);
       if (ev) {
         ctrl.sendScrub(ev);
-        if (demo === 'orbit') {
-          setLocalOrbit({ yaw: (ev.x - 0.5) * 6.2, pitch: (ev.y - 0.5) * 3.2 });
-        }
+        if (demo === 'orbit') setLocalOrbit({ yaw: (ev.x - 0.5) * 6.2, pitch: (ev.y - 0.5) * 3.2 });
         inertiaRaf.current = requestAnimationFrame(tick);
       }
     };
@@ -293,8 +301,7 @@ export const PhoneController: React.FC<PhoneControllerProps> = ({
       const nx = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
       const ny = Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height));
       ctrlRef.current.scrub.reset(nx, ny);
-      const ev = ctrlRef.current.scrub.applyDelta(0, 0, 16, performance.now());
-      ctrlRef.current.sendScrub(ev);
+      ctrlRef.current.sendScrub(ctrlRef.current.scrub.applyDelta(0, 0, 16, performance.now()));
     }
   };
 
@@ -314,14 +321,7 @@ export const PhoneController: React.FC<PhoneControllerProps> = ({
       ctrlRef.current.scrub.y = ny;
       ctrlRef.current.scrub.active = true;
       ctrlRef.current.sendScrub({
-        x: nx,
-        y: ny,
-        dx,
-        dy,
-        vx: dx / (dt / 1000),
-        vy: dy / (dt / 1000),
-        active: true,
-        timestamp: now,
+        x: nx, y: ny, dx, dy, vx: dx / (dt / 1000), vy: dy / (dt / 1000), active: true, timestamp: now,
       });
     } else {
       const dx = (e.clientX - lastPt.current.x) / rect.width;
@@ -330,9 +330,7 @@ export const PhoneController: React.FC<PhoneControllerProps> = ({
       lastTime.current = now;
       const ev = ctrlRef.current.scrub.applyDelta(dx, dy, dt, now);
       ctrlRef.current.sendScrub(ev);
-      if (demo === 'orbit') {
-        setLocalOrbit({ yaw: (ev.x - 0.5) * 6.2, pitch: (ev.y - 0.5) * 3.2 });
-      }
+      if (demo === 'orbit') setLocalOrbit({ yaw: (ev.x - 0.5) * 6.2, pitch: (ev.y - 0.5) * 3.2 });
     }
   };
 
@@ -343,15 +341,71 @@ export const PhoneController: React.FC<PhoneControllerProps> = ({
     if (coast) startScrubInertia();
   };
 
+  // --- SPATIAL CROSS-SCREEN CARD THROW GESTURE ---
+  const onThrowDown = (e: React.PointerEvent) => {
+    if (activePointer.current !== null) return;
+    activePointer.current = e.pointerId;
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    startPt.current = { x: e.clientX, y: e.clientY };
+    lastPt.current = { x: e.clientX, y: e.clientY };
+    lastTime.current = performance.now();
+    throwVel.current = { vx: 0, vy: 0 };
+  };
+
+  const onThrowMove = (e: React.PointerEvent) => {
+    if (activePointer.current !== e.pointerId) return;
+    const now = performance.now();
+    const dt = Math.max(4, now - lastTime.current) / 1000;
+    const dx = e.clientX - startPt.current.x;
+    const dy = e.clientY - startPt.current.y;
+    throwVel.current = {
+      vx: throwVel.current.vx * 0.4 + ((e.clientX - lastPt.current.x) / dt) * 0.6,
+      vy: throwVel.current.vy * 0.4 + ((e.clientY - lastPt.current.y) / dt) * 0.6,
+    };
+    lastPt.current = { x: e.clientX, y: e.clientY };
+    lastTime.current = now;
+    setLocalThrow((prev) => ({ ...prev, dragX: dx, dragY: dy, rot: dx * 0.085 }));
+  };
+
+  const onThrowUp = (e: React.PointerEvent) => {
+    if (activePointer.current !== e.pointerId) return;
+    activePointer.current = null;
+    const dx = e.clientX - startPt.current.x;
+    const dy = e.clientY - startPt.current.y;
+    const { vx, vy } = throwVel.current;
+
+    // Flicked left or up briskly -> launch card OFF the iPhone screen ONTO the desktop!
+    if (dx < -48 || dy < -60 || vx < -320 || vy < -380) {
+      const cardIdx = localThrow.topIndex % THROW_DECK.length;
+      // Encode card index + launch velocity over real `web-pocket` Scrub frame!
+      ctrlRef.current?.sendScrub({
+        x: cardIdx / THROW_DECK.length,
+        y: Math.max(0.2, Math.min(0.8, 0.5 + dy / 340)),
+        dx: 0,
+        dy: 0,
+        vx: Math.min(-0.6, vx / 900),
+        vy: vy / 900,
+        active: true,
+        timestamp: performance.now(),
+      });
+      if (audio) playTactileClick('switch', 1.12);
+      setLocalThrow({ topIndex: (cardIdx + 1) % THROW_DECK.length, dragX: 0, dragY: 0, rot: 0 });
+    } else {
+      setLocalThrow((prev) => ({ ...prev, dragX: 0, dragY: 0, rot: 0 }));
+    }
+  };
+
   const shownDialAngle = externalDial ? externalDial.angle : dialAngle;
   const shownDialDetent = externalDial ? externalDial.detent : dialDetent;
   const shownDialDrag = externalDial ? Boolean(externalDial.dragging) : dialDragging;
   const shownScrub = externalScrub ?? scrubPos;
   const activeTickIndex = ((shownDialDetent % DETENTS) + DETENTS) % DETENTS;
 
+  const topCard = THROW_DECK[shownThrow.topIndex % THROW_DECK.length];
+  const nextCard = THROW_DECK[(shownThrow.topIndex + 1) % THROW_DECK.length];
+
   return (
     <div className="controller-root" data-standalone={standalone} data-phone-controller="true">
-      {/* Main pure tactile hardware surface — morphs cleanly per demo */}
       <div className="phone-stage">
         {demo === 'keynote' && (
           <div className="keynote-remote">
@@ -460,37 +514,47 @@ export const PhoneController: React.FC<PhoneControllerProps> = ({
           </div>
         )}
 
-        {demo === 'optics' && (
-          <div
-            ref={padRef}
-            className="scrub-pad"
-            onPointerDown={(e) => onPadDown(e, padRef.current, false)}
-            onPointerMove={(e) => onPadMove(e, padRef.current, false)}
-            onPointerUp={(e) => onPadUp(e, true)}
-            onPointerCancel={(e) => onPadUp(e, true)}
-          >
+        {demo === 'throw' && (
+          <div className="phone-throw-deck">
+            {/* Next card peeking smoothly underneath */}
             <div
-              className="scrub-cross-x"
-              style={{ transform: `translate3d(0, ${(shownScrub.y * 372).toFixed(1)}px, 0)` }}
-            />
-            <div
-              className="scrub-cross-y"
-              style={{ transform: `translate3d(${(shownScrub.x * 228).toFixed(1)}px, 0, 0)` }}
-            />
-            <div
-              className="scrub-puck"
+              className="phone-card phone-card-under"
               style={{
-                transform: `translate3d(${(shownScrub.x * 228).toFixed(1)}px, ${(shownScrub.y * 372).toFixed(1)}px, 0)`,
+                transform: `scale(${(0.92 + Math.min(0.08, Math.abs(shownThrow.dragX) / 1400)).toFixed(3)}) translateY(${(
+                  10 - Math.min(10, Math.abs(shownThrow.dragX) / 18)
+                ).toFixed(1)}px)`,
               }}
-            />
+            >
+              <CardFace kind={nextCard.kind} compact />
+            </div>
+
+            {/* Active top draggable/flickable card */}
+            <div
+              className="phone-card phone-card-top"
+              onPointerDown={onThrowDown}
+              onPointerMove={onThrowMove}
+              onPointerUp={onThrowUp}
+              onPointerCancel={onThrowUp}
+              style={{
+                transform: `translate3d(${shownThrow.dragX.toFixed(1)}px, ${shownThrow.dragY.toFixed(1)}px, 0) rotate(${shownThrow.rot.toFixed(2)}deg)`,
+              }}
+            >
+              <CardFace kind={topCard.kind} compact />
+            </div>
+
+            {/* Subtle left-flick directional chevron */}
+            <div className="throw-hint-arrow" aria-hidden="true">
+              <svg width="20" height="20" viewBox="0 0 20 20" fill="none">
+                <path d="M14 10H5m0 0l4-4m-4 4l4 4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+            </div>
           </div>
         )}
       </div>
 
-      {/* Standalone real iPhone mode switcher */}
       {standalone && onDemoChange && (
         <div className="phone-mode-bar" style={{ gridTemplateColumns: 'repeat(4, 1fr)' }}>
-          {(['keynote', 'orbit', 'turntable', 'optics'] as DemoKind[]).map((d) => (
+          {(['keynote', 'orbit', 'turntable', 'throw'] as DemoKind[]).map((d) => (
             <button
               key={d}
               type="button"
@@ -498,13 +562,12 @@ export const PhoneController: React.FC<PhoneControllerProps> = ({
               data-active={demo === d}
               onClick={() => onDemoChange(d)}
             >
-              {d === 'keynote' ? 'Slides' : d === 'orbit' ? '3D' : d === 'turntable' ? 'Deck' : 'Lens'}
+              {d === 'keynote' ? 'Slides' : d === 'orbit' ? '3D' : d === 'turntable' ? 'Deck' : 'Throw'}
             </button>
           ))}
         </div>
       )}
 
-      {/* Lightning-fast QR pairing overlay (opening hook) */}
       {pairingQrSvg && (
         <div className="pairing-overlay" data-hidden={pairingStage === 'hidden'}>
           <div className="pairing-qr-frame">
@@ -521,7 +584,6 @@ export const PhoneController: React.FC<PhoneControllerProps> = ({
         </div>
       )}
 
-      {/* Frosted hardware touch puck during choreographed demo */}
       {demoFinger && demoFinger.visible && (
         <div
           className="demo-finger"

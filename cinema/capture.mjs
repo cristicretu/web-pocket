@@ -186,3 +186,4 @@ try {
 } finally {
   await rm(tmpRoot, { recursive: true, force: true }).catch(() => {});
 }
+process.exit(0);

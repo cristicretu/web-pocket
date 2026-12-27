@@ -19,17 +19,18 @@
     opacity: 0;
   }
   #end-mark {
-    width: 144px; height: 144px; margin-bottom: 34px;
-    filter: drop-shadow(0 0 42px rgba(255, 79, 0, 0.34));
+    width: 184px; height: 184px; margin-bottom: 24px;
+    transform-origin: 50% 62%;
+    will-change: transform;
   }
   #end-title {
-    font-size: 98px; font-weight: 600; letter-spacing: -0.045em; line-height: 1;
-    color: #F6F5F2; opacity: 0; transform: translateY(14px);
+    font-size: 76px; font-weight: 500; letter-spacing: -0.04em; line-height: 1;
+    color: #F4F3EF; opacity: 0; transform: translateY(12px);
   }
   #end-sub {
-    margin-top: 22px; font-size: 28px; font-weight: 400; letter-spacing: 0.01em;
+    margin-top: 18px; font-size: 24px; font-weight: 400; letter-spacing: 0.01em;
     font-family: "JetBrains Mono", "SF Mono", ui-monospace, monospace;
-    color: rgba(242, 238, 232, 0.64); opacity: 0; transform: translateY(10px);
+    color: rgba(244, 243, 239, 0.46); opacity: 0; transform: translateY(8px);
   }
 </style>
 </head>
@@ -37,14 +38,53 @@
 <canvas id="gl" width="2560" height="1440"></canvas>
 
 <div id="endcard">
-  <svg id="end-mark" viewBox="0 0 120 120" xmlns="http://www.w3.org/2000/svg">
-    <circle id="end-ring" cx="60" cy="60" r="44" fill="none" stroke="rgba(255,255,255,0.22)"
-      stroke-width="2" stroke-dasharray="277" stroke-dashoffset="277" />
-    <circle id="end-arc" cx="60" cy="60" r="44" fill="none" stroke="#ff4f00"
-      stroke-linecap="round" stroke-width="5.5" stroke-dasharray="277" stroke-dashoffset="277"
-      transform="rotate(-90 60 60)" />
-    <line id="end-needle" x1="60" y1="22" x2="60" y2="34" stroke="#ff4f00" stroke-width="4" stroke-linecap="round" opacity="0" />
-    <circle cx="60" cy="60" r="6" fill="#F6F5F2" />
+  <svg id="end-mark" viewBox="0 0 120 120" fill="none" xmlns="http://www.w3.org/2000/svg">
+    <defs>
+      <clipPath id="end-pocket-clip">
+        <path d="M 0 0 L 120 0 L 120 52 L 92 52 Q 60 56 28 52 L 0 52 Z" />
+      </clipPath>
+    </defs>
+
+    <!-- Peeking iPhone emerging smoothly from inside the pocket lip -->
+    <g clip-path="url(#end-pocket-clip)">
+      <g id="end-phone-group" transform="translate(0 46)">
+        <rect
+          x="37" y="15" width="35" height="58" rx="8.5"
+          stroke="#F5F4F0" stroke-width="6.2" stroke-linejoin="round"
+        />
+        <path
+          d="M 49.5 25 H 59.5"
+          stroke="#F5F4F0" stroke-width="4.4" stroke-linecap="round"
+        />
+      </g>
+    </g>
+
+    <!-- Soft single-line patch pocket -->
+    <path
+      id="end-pocket-path"
+      d="M 28 52 Q 60 56 92 52 C 95.5 51.6 97 53.6 97 57 L 97 73 C 97 92 80 107 60 107 C 40 107 23 92 23 73 L 23 57 C 23 53.6 24.5 51.6 28 52 Z"
+      stroke="#F5F4F0"
+      stroke-width="6.4"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+    />
+
+    <!-- Tactile wireless haptic arcs -->
+    <path
+      id="end-wave-1"
+      d="M 78 24 C 85 27 89 33 88 40"
+      stroke="#FF4F00"
+      stroke-width="5.6"
+      stroke-linecap="round"
+    />
+    <path
+      id="end-wave-2"
+      d="M 86 14 C 96.5 18.5 102 28 100.5 40"
+      stroke="#FF4F00"
+      stroke-opacity="0.54"
+      stroke-width="5.2"
+      stroke-linecap="round"
+    />
   </svg>
   <div id="end-title">web-pocket</div>
   <div id="end-sub">npm i web-pocket</div>
@@ -428,12 +468,9 @@ const postMat = new THREE.ShaderMaterial({
       }
       col += (bloom / 12.0) * uBloom;
 
-      // Restrained studio warmth behind the obsidian end-card emblem
+      // Pure flat matte studio charcoal on end card (zero glowy orange radial spotlight!)
       if (uEndGlow > 0.001) {
-        vec2 d = (vUv - vec2(0.5, 0.46)) * vec2(1.65, 1.15);
-        float aura = exp(-dot(d, d) * 6.8) * uEndGlow;
-        vec3 glowCol = mix(vec3(0.08, 0.03, 0.015), vec3(0.72, 0.20, 0.02), smoothstep(0.45, 0.05, length(d)));
-        col += glowCol * aura * 0.11;
+        col = mix(col, vec3(0.014, 0.014, 0.014), uEndGlow);
       }
 
       col = pow(filmicTone(col), vec3(1.0 / 2.2));
@@ -487,11 +524,25 @@ function setFilmCamera(fx, fy, fz, dist, elevDeg, azimDeg, rollDeg, fovDeg) {
 }
 
 const elEnd = document.getElementById('endcard');
-const elEndRing = document.getElementById('end-ring');
-const elEndArc = document.getElementById('end-arc');
-const elEndNeedle = document.getElementById('end-needle');
+const elEndMark = document.getElementById('end-mark');
+const elEndPocket = document.getElementById('end-pocket-path');
+const elEndPhone = document.getElementById('end-phone-group');
+const elEndWave1 = document.getElementById('end-wave-1');
+const elEndWave2 = document.getElementById('end-wave-2');
 const elEndTitle = document.getElementById('end-title');
 const elEndSub = document.getElementById('end-sub');
+
+const POCKET_LEN = elEndPocket.getTotalLength();
+const WAVE1_LEN = elEndWave1.getTotalLength();
+const WAVE2_LEN = elEndWave2.getTotalLength();
+elEndPocket.setAttribute('stroke-dasharray', POCKET_LEN.toFixed(1));
+elEndWave1.setAttribute('stroke-dasharray', WAVE1_LEN.toFixed(1));
+elEndWave2.setAttribute('stroke-dasharray', WAVE2_LEN.toFixed(1));
+
+const easeOutBack = (x, s = 1.45) => {
+  const t = clamp(x);
+  return 1 + (s + 1) * Math.pow(t - 1, 3) + s * Math.pow(t - 1, 2);
+};
 
 // ── Per-Frame Deterministic Cinema Renderer ──────────────────────────────────
 window.__renderFrame = async (f) => {
@@ -547,9 +598,9 @@ window.__renderFrame = async (f) => {
     fov = 31;
     focusRange = 1.85;
     maxBlur = 9.5;
-  } else if (t < 12.6) {
+  } else if (t < 12.4) {
     // SHOT 4: Intimate Macro Sweep showing full Braun Turntable + VU Meter + 24-Detent iPhone Dial!
-    const p = range(t, 9.0, 12.6);
+    const p = range(t, 9.0, 12.4);
     const sweep = easeInOutCubic(p);
     fx = lerp(0.45, -0.10, sweep);
     fz = lerp(0.08, 0.02, sweep);
@@ -561,50 +612,73 @@ window.__renderFrame = async (f) => {
     focusRange = 1.35;
     maxBlur = 11.5;
     subpixel = lerp(0.18, 0.06, sweep);
-  } else if (t < 14.35) {
-    // SHOT 5A: Sunlit Architectural Pull-Back over 2.35x Optical Glass Loupe -> Twilight Dim
-    const p = range(t, 12.6, 14.35);
-    const dim = easeInOutCubic(range(t, 13.75, 14.35));
-    fx = lerp(0.10, 0.14, p);
-    fz = 0.0;
-    dist = lerp(5.35, 5.85, easeOutCubic(p)) + dim * 0.5;
-    elev = lerp(52, 60, p);
-    azim = lerp(-9, 2, easeOutCubic(p));
-    roll = lerp(-2.2, 0.0, p);
+  } else if (t < 15.05) {
+    // SHOT 5A: Cross-Screen Spatial Card Throw (flick 3 cards off iPhone onto Desktop!) -> clean matte transition
+    const p = range(t, 12.4, 15.05);
+    const dim = easeInOutCubic(range(t, 14.55, 15.05));
+    fx = lerp(0.16, 0.10, easeOutCubic(p));
+    fz = 0.02;
+    dist = lerp(5.30, 5.75, easeOutCubic(p)) + dim * 0.45;
+    elev = lerp(48, 56, p);
+    azim = lerp(-8, 4, easeOutCubic(p));
+    roll = lerp(-2.0, 0.0, p);
     fov = 31;
     daylight = 1.0 - dim;
     devicesAlpha = 1.0 - dim;
-    bloom = lerp(0.12, 0.24, dim);
-    vignette = lerp(0.14, 0.36, dim);
-    focusRange = 2.0;
+    bloom = lerp(0.12, 0.08, dim);
+    vignette = lerp(0.14, 0.22, dim);
+    focusRange = 1.95;
     maxBlur = 8.0;
   } else {
-    // SHOT 5B: Museum-Grade Obsidian Cinema End Card (animated 24-tick dial emblem + npm i web-pocket)
+    // SHOT 5B: Original Humane Animated Pocket + Peeking Phone End Card on Clean Matte Charcoal (#111110)
     daylight = 0.0;
     devicesAlpha = 0.0;
     dist = 5.4; elev = 58; azim = 0; roll = 0; fov = 30;
-    exposure = 1.02; vignette = 0.42; bloom = 0.18;
+    exposure = 1.0; vignette = 0.18; bloom = 0.0;
 
-    const pIn = range(t, 14.35, 15.85);
-    const exhale = 1.0 - easeInOutCubic(range(t, 15.65, 16.0));
-    endGlow = smooth(range(t, 14.35, 14.95)) * exhale;
-    elEnd.style.opacity = (smooth(range(t, 14.35, 14.68)) * exhale).toFixed(3);
+    const exhale = 1.0 - easeInOutCubic(range(t, 17.15, 17.5));
+    endGlow = 1.0;
+    elEnd.style.opacity = (smooth(range(t, 15.05, 15.26)) * exhale).toFixed(3);
 
-    const drawRing = easeOutCubic(range(t, 14.38, 15.15));
-    const drawArc = easeOutCubic(range(t, 14.48, 15.32));
-    elEndRing.setAttribute('stroke-dashoffset', String(Math.round(277 * (1 - drawRing))));
-    elEndArc.setAttribute('stroke-dashoffset', String(Math.round(277 * (1 - drawArc * 0.72))));
-    elEndNeedle.setAttribute('opacity', easeOutCubic(range(t, 14.75, 15.1)).toFixed(3));
+    // Beat 1: Continuous single-line pocket sketches smoothly into existence
+    const pocketDraw = easeOutCubic(range(t, 15.08, 15.66));
+    elEndPocket.setAttribute('stroke-dashoffset', (POCKET_LEN * (1 - pocketDraw)).toFixed(1));
 
-    const titleIn = easeOutCubic(range(t, 14.55, 15.15));
+    // Beat 2: Phone springs playfully upward from inside the pocket lip + jaunty tilt
+    const popP = range(t, 15.44, 16.06);
+    const popEase = easeOutBack(popP, 1.5);
+    const phoneY = 46 * (1 - popEase);
+    const phoneRot = -12 * easeOutBack(range(t, 15.54, 16.16), 1.3);
+    elEndPhone.setAttribute(
+      'transform',
+      `translate(0 ${phoneY.toFixed(2)}) rotate(${phoneRot.toFixed(2)} 54 54)`
+    );
+    elEndPhone.setAttribute('opacity', smooth(range(t, 15.42, 15.52)).toFixed(3));
+
+    // Beat 3: Two tactile wireless haptic arcs bloom outward as the phone settles
+    const w1 = easeOutCubic(range(t, 15.86, 16.18));
+    const w2 = easeOutCubic(range(t, 15.98, 16.36));
+    elEndWave1.setAttribute('stroke-dashoffset', (WAVE1_LEN * (1 - w1)).toFixed(1));
+    elEndWave2.setAttribute('stroke-dashoffset', (WAVE2_LEN * (1 - w2)).toFixed(1));
+    elEndWave1.setAttribute('opacity', smooth(range(t, 15.85, 15.94)).toFixed(3));
+    elEndWave2.setAttribute('opacity', smooth(range(t, 15.97, 16.06)).toFixed(3));
+
+    // Delicate physical cushion on the mark when the phone pops out of the pocket
+    const cushionT = range(t, 15.46, 16.15);
+    const cushion = cushionT > 0 && cushionT < 1
+      ? Math.sin(cushionT * Math.PI * 2.0) * Math.exp(-cushionT * 3.0) * 0.028
+      : 0;
+    const markScale = 0.94 + 0.06 * easeOutCubic(range(t, 15.08, 15.68));
+    elEndMark.style.transform = `scale(${(markScale * (1 - cushion)).toFixed(4)}, ${(markScale * (1 + cushion)).toFixed(4)})`;
+
+    const titleIn = easeOutCubic(range(t, 15.64, 16.18));
     elEndTitle.style.opacity = titleIn.toFixed(3);
-    elEndTitle.style.transform = `translateY(${((1 - titleIn) * 14).toFixed(1)}px)`;
+    elEndTitle.style.transform = `translateY(${((1 - titleIn) * 12).toFixed(1)}px)`;
 
-    const subIn = easeOutCubic(range(t, 14.8, 15.35));
+    const subIn = easeOutCubic(range(t, 15.90, 16.38));
     elEndSub.style.opacity = subIn.toFixed(3);
-    elEndSub.style.transform = `translateY(${((1 - subIn) * 10).toFixed(1)}px)`;
+    elEndSub.style.transform = `translateY(${((1 - subIn) * 8).toFixed(1)}px)`;
     fade = exhale;
-    void pIn;
   }
 
   // Update 3D WebRTC Parabolic Signal Arc & Photon Pulses!
