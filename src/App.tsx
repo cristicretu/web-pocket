@@ -203,15 +203,15 @@ const Playground: React.FC<{ clean: boolean }> = ({ clean }) => {
     const step = (now: number) => {
       const dt = Math.min(0.032, Math.max(0.004, (now - lastT) / 1000));
       lastT = now;
-      const drag = Math.exp(-4.2 * dt);
-      const spinDrag = Math.exp(-5.0 * dt);
+      const drag = Math.exp(-3.4 * dt);
+      const spinDrag = Math.exp(-4.4 * dt);
       let moving = false;
 
       setThrownCards((prev) =>
         prev.map((c) => {
           const speed = Math.hypot(c.vx, c.vy);
           const scaleDiff = 1.0 - c.scale;
-          if (speed < 0.012 && Math.abs(c.vRot) < 0.4 && Math.abs(scaleDiff) < 0.002) {
+          if (speed < 0.015 && Math.abs(c.vRot) < 0.4 && Math.abs(scaleDiff) < 0.002) {
             return c.vx === 0 && c.vy === 0 && c.vRot === 0 && c.scale === 1
               ? c
               : { ...c, vx: 0, vy: 0, vRot: 0, scale: 1 };
@@ -224,23 +224,23 @@ const Playground: React.FC<{ clean: boolean }> = ({ clean }) => {
           let rot = c.rot + c.vRot * dt;
           let vRot = c.vRot * spinDrag;
 
-          // Soft cushion bounce off table edges if user whips a card hard!
-          if (x < 0.16 && vx < 0) {
-            x = 0.16;
-            vx = -vx * 0.36;
+          // Soft cushion bounce off table edges — keeps every card 100% inside the desk!
+          if (x < 0.18 && vx < 0) {
+            x = 0.18;
+            vx = -vx * 0.34;
             vRot += vy * 18;
-          } else if (x > 0.88 && vx > 0) {
-            x = 0.88;
-            vx = -vx * 0.36;
+          } else if (x > 0.78 && vx > 0) {
+            x = 0.78;
+            vx = -vx * 0.34;
           }
-          if (y < 0.22 && vy < 0) {
-            y = 0.22;
-            vy = -vy * 0.38;
-            vRot -= vx * 16;
-          } else if (y > 0.78 && vy > 0) {
-            y = 0.78;
-            vy = -vy * 0.38;
-            vRot += vx * 16;
+          if (y < 0.25 && vy < 0) {
+            y = 0.25;
+            vy = -vy * 0.36;
+            vRot -= vx * 14;
+          } else if (y > 0.75 && vy > 0) {
+            y = 0.75;
+            vy = -vy * 0.36;
+            vRot += vx * 14;
           }
 
           return {
@@ -293,10 +293,10 @@ const Playground: React.FC<{ clean: boolean }> = ({ clean }) => {
       } else if (cur === 'throw' && ev.active) {
         const cardIdx = Math.round(ev.x * THROW_DECK.length) % THROW_DECK.length;
         const spec = THROW_DECK[cardIdx];
-        const rawVx = ev.vx < -0.1 ? ev.vx : -1.1;
+        const rawVx = Math.min(-1.18, ev.vx < -0.1 ? ev.vx : -1.65);
         const rawVy = ev.vy;
         const speed = Math.hypot(rawVx, rawVy);
-        if (audioRef.current) playTactileClick('lock', 0.92 + Math.min(0.36, speed * 0.12));
+        if (audioRef.current) playTactileClick('lock', 0.92 + Math.min(0.36, speed * 0.1));
         setThrownCards((prev) => {
           const next = prev.length >= 8 ? prev.slice(1) : prev;
           return [
@@ -304,13 +304,13 @@ const Playground: React.FC<{ clean: boolean }> = ({ clean }) => {
             {
               id: Date.now() + next.length,
               kind: spec.kind,
-              x: 1.08,
-              y: Math.max(0.22, Math.min(0.78, ev.y)),
-              vx: rawVx * 1.45,
-              vy: rawVy * 0.92,
-              rot: rawVy * 8 - 6,
-              vRot: rawVy * 52 + rawVx * 14,
-              scale: 1.06 + Math.min(0.08, speed * 0.025),
+              x: 1.04,
+              y: Math.max(0.26, Math.min(0.74, ev.y)),
+              vx: rawVx,
+              vy: rawVy * 0.72,
+              rot: rawVy * 7 - 4,
+              vRot: rawVy * 38 + (rawVx + 1.4) * 14,
+              scale: 1.06 + Math.min(0.08, speed * 0.022),
               opacity: 1,
             },
           ];
@@ -566,7 +566,7 @@ controller.sendTurn(ev)`;
         {!clean && (
           <div className="hero-strip">
             <p className="hero-pitch">
-              One line of TypeScript turns any iPhone into a 120fps wireless haptic controller. Scan a QR — no app, no backend.
+              One line of TypeScript turns any iPhone into a 120fps wireless haptic controller. Scan a QR — no app install.
             </p>
             <div className="hero-actions">
               <button
@@ -595,7 +595,7 @@ controller.sendTurn(ev)`;
             <div className="pair-copy">
               <h2 className="section-h2">Test on your iPhone</h2>
               <p className="section-p">
-                Scan with your iPhone Camera app. Pairs directly peer-to-peer over WebRTC DataChannel with zero backend — works over Wi-Fi or 5G, and morphs whenever you switch demos.
+                Scan with your iPhone Camera app. Pairs over WebRTC DataChannel with automatic low-latency relay fallback — works over Wi-Fi or 5G, and morphs whenever you switch demos.
               </p>
               <div className="pair-status-row">
                 <span className="pair-status-label" data-connected={isRemotePaired}>

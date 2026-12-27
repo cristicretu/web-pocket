@@ -493,10 +493,11 @@ export const PhoneController: React.FC<PhoneControllerProps> = ({
     // Flicked left or up briskly -> launch card OFF the iPhone screen ONTO the desktop with real speed!
     if (dx < -42 || dy < -54 || vx < -240 || vy < -300) {
       const cardIdx = localThrow.topIndex % THROW_DECK.length;
-      // If user flicked mostly upward, convert upward momentum into leftward desktop travel too
-      const launchVx = vx < -180 ? vx : -Math.max(360, speed * 0.72);
-      const normVx = Math.max(-3.8, Math.min(-0.35, launchVx / 720));
-      const normVy = Math.max(-2.6, Math.min(2.6, vy / 780));
+      // Map real flick speed (250..2400 px/s) to clear soft/medium/hard desktop glide
+      const launchSpeed = Math.max(Math.abs(vx), speed * 0.82, 280);
+      const tSpeed = Math.max(0, Math.min(1, (launchSpeed - 260) / 1700));
+      const normVx = -(1.18 + tSpeed * 2.45); // -1.18 (soft -> right) to -3.63 (hard -> far left + bounce!)
+      const normVy = Math.max(-1.6, Math.min(1.6, vy / 950));
       ctrlRef.current?.sendScrub({
         x: cardIdx / THROW_DECK.length,
         y: Math.max(0.18, Math.min(0.82, 0.5 + dy / 360)),
