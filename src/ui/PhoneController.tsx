@@ -71,6 +71,22 @@ export const PhoneController: React.FC<PhoneControllerProps> = ({
     dragY: 0,
     rot: 0,
   });
+  const [throwSnapping, setThrowSnapping] = useState(false);
+  interface ExitingPhoneCard {
+    id: number;
+    kind: (typeof THROW_DECK)[number]['kind'];
+    x: number;
+    y: number;
+    rot: number;
+    vx: number;
+    vy: number;
+    vRot: number;
+    dispatched: boolean;
+    payload: { cardIdx: number; yNorm: number; normVx: number; normVy: number };
+  }
+  const [exitingCards, setExitingCards] = useState<ExitingPhoneCard[]>([]);
+  const exitingRef = useRef<ExitingPhoneCard[]>([]);
+  const exitRafRef = useRef<number>(0);
 
   const ctrlRef = useRef<PocketController | null>(null);
   const dialRef = useRef<HTMLDivElement | null>(null);
@@ -132,6 +148,7 @@ export const PhoneController: React.FC<PhoneControllerProps> = ({
       unsubState();
       unsubSync();
       cancelAnimationFrame(inertiaRaf.current);
+      cancelAnimationFrame(exitRafRef.current);
       ctrl.destroy();
       ctrlRef.current = null;
     };
@@ -450,9 +467,67 @@ export const PhoneController: React.FC<PhoneControllerProps> = ({
     if (coast) startScrubInertia();
   };
 
-  // --- SPATIAL CROSS-SCREEN CARD THROW GESTURE (True 80ms windowed release velocity!) ---
+  // --- SPATIAL CROSS-SCREEN CARD THROW GESTURE (Seamless Exit Flight + Synchronized Handoff!) ---
+  const startExitLoop = () => {
+    if (exitRafRef.current) return;
+    let lastT = performance.now();
+    const step = (now: number) => {
+      const dt = Math.min(0.032, Math.max(0.004, (now - lastT) / 1000));
+      lastT = now;
+      const alive: ExitingPhoneCard[] = [];
+
+      for (const c of exitingRef.current) {
+        const nx = c.x + c.vx * dt;
+        const ny = c.y + c.vy * dt;
+        const nrot = c.rot + c.vRot * dt;
+
+        // Fire desktop launch right as the card's leading edge crosses the left bezel of the iPhone!
+        let dispatched = c.dispatched;
+        if (!dispatched && (nx <= -115 || ny <= -200)) {
+          dispatched = true;
+          ctrlRef.current?.sendScrub({
+            x: c.payload.cardIdx / THROW_DECK.length,
+            y: c.payload.yNorm,
+            dx: 0,
+            dy: 0,
+            vx: c.payload.normVx,
+            vy: c.payload.normVy,
+            active: true,
+            timestamp: now,
+          });
+        }
+
+        // Keep flying smoothly until completely past the left/top iPhone bezel
+        if (nx > -440 && ny > -540 && ny < 540) {
+          alive.push({ ...c, x: nx, y: ny, rot: nrot, dispatched });
+        } else if (!dispatched) {
+          ctrlRef.current?.sendScrub({
+            x: c.payload.cardIdx / THROW_DECK.length,
+            y: c.payload.yNorm,
+            dx: 0,
+            dy: 0,
+            vx: c.payload.normVx,
+            vy: c.payload.normVy,
+            active: true,
+            timestamp: now,
+          });
+        }
+      }
+
+      exitingRef.current = alive;
+      setExitingCards([...alive]);
+      if (alive.length > 0) {
+        exitRafRef.current = requestAnimationFrame(step);
+      } else {
+        exitRafRef.current = 0;
+      }
+    };
+    exitRafRef.current = requestAnimationFrame(step);
+  };
+
   const onThrowDown = (e: React.PointerEvent) => {
     if (activePointer.current !== null) return;
+    setThrowSnapping(false);
     activePointer.current = e.pointerId;
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
     const now = performance.now();
@@ -469,7 +544,6 @@ export const PhoneController: React.FC<PhoneControllerProps> = ({
     const dy = e.clientY - startPt.current.y;
     const hist = throwHist.current;
     hist.push({ x: e.clientX, y: e.clientY, t: now });
-    // Keep a rolling 90ms window so release velocity is crisp and accurate on iOS 120Hz touch
     while (hist.length > 2 && now - hist[0].t > 90) hist.shift();
     lastPt.current = { x: e.clientX, y: e.clientY };
     lastTime.current = now;
@@ -490,27 +564,56 @@ export const PhoneController: React.FC<PhoneControllerProps> = ({
     const vy = (last.y - first.y) / dt;
     const speed = Math.hypot(vx, vy);
 
-    // Flicked left or up briskly -> launch card OFF the iPhone screen ONTO the desktop with real speed!
     if (dx < -42 || dy < -54 || vx < -240 || vy < -300) {
       const cardIdx = localThrow.topIndex % THROW_DECK.length;
-      // Map real flick speed (250..2400 px/s) to clear soft/medium/hard desktop glide
+      const spec = THROW_DECK[cardIdx];
       const launchSpeed = Math.max(Math.abs(vx), speed * 0.82, 280);
       const tSpeed = Math.max(0, Math.min(1, (launchSpeed - 260) / 1700));
-      const normVx = -(1.18 + tSpeed * 2.45); // -1.18 (soft -> right) to -3.63 (hard -> far left + bounce!)
+      const normVx = -(1.18 + tSpeed * 2.45);
       const normVy = Math.max(-1.6, Math.min(1.6, vy / 950));
-      ctrlRef.current?.sendScrub({
-        x: cardIdx / THROW_DECK.length,
-        y: Math.max(0.18, Math.min(0.82, 0.5 + dy / 360)),
-        dx: 0,
-        dy: 0,
-        vx: normVx,
-        vy: normVy,
-        active: true,
-        timestamp: now,
-      });
+      const yNorm = Math.max(0.18, Math.min(0.82, 0.5 + dy / 360));
+
+      // Keep the card flying at real physical velocity seamlessly off the left iPhone bezel!
+      const exitVx = Math.min(-980, vx < -300 ? vx * 1.15 : -launchSpeed * 1.15);
+      const exitVy = Math.max(-1400, Math.min(1400, vy * 0.9));
+      const alreadyAtBezel = dx <= -115 || dy <= -200;
+
+      if (alreadyAtBezel) {
+        ctrlRef.current?.sendScrub({
+          x: cardIdx / THROW_DECK.length,
+          y: yNorm,
+          dx: 0,
+          dy: 0,
+          vx: normVx,
+          vy: normVy,
+          active: true,
+          timestamp: now,
+        });
+      }
+
+      exitingRef.current = [
+        ...exitingRef.current,
+        {
+          id: now + cardIdx,
+          kind: spec.kind,
+          x: dx,
+          y: dy,
+          rot: dx * 0.085,
+          vx: exitVx,
+          vy: exitVy,
+          vRot: (exitVy / 900) * 32 - 22,
+          dispatched: alreadyAtBezel,
+          payload: { cardIdx, yNorm, normVx, normVy },
+        },
+      ];
+      setExitingCards([...exitingRef.current]);
+      startExitLoop();
+
       if (audio) playTactileClick('switch', 0.96 + Math.min(0.32, Math.abs(normVx) * 0.1));
+      setThrowSnapping(true);
       setLocalThrow({ topIndex: (cardIdx + 1) % THROW_DECK.length, dragX: 0, dragY: 0, rot: 0 });
     } else {
+      setThrowSnapping(true);
       setLocalThrow((prev) => ({ ...prev, dragX: 0, dragY: 0, rot: 0 }));
     }
   };
@@ -683,17 +786,35 @@ export const PhoneController: React.FC<PhoneControllerProps> = ({
 
             {/* Active top draggable/flickable card */}
             <div
+              key={shownThrow.topIndex}
               className="phone-card phone-card-top"
+              data-idle={shownThrow.dragX === 0 && shownThrow.dragY === 0 && !externalThrow}
               onPointerDown={onThrowDown}
               onPointerMove={onThrowMove}
               onPointerUp={onThrowUp}
               onPointerCancel={onThrowUp}
               style={{
+                transition: throwSnapping && !externalThrow
+                  ? 'transform 280ms cubic-bezier(0.22, 1, 0.36, 1)'
+                  : 'none',
                 transform: `translate3d(${shownThrow.dragX.toFixed(1)}px, ${shownThrow.dragY.toFixed(1)}px, 0) rotate(${shownThrow.rot.toFixed(2)}deg)`,
               }}
             >
               <CardFace kind={topCard.kind} compact />
             </div>
+
+            {/* Exiting cards flying smoothly off the left bezel of the iPhone into the desktop! */}
+            {exitingCards.map((ec) => (
+              <div
+                key={ec.id}
+                className="phone-card phone-card-exiting"
+                style={{
+                  transform: `translate3d(${ec.x.toFixed(1)}px, ${ec.y.toFixed(1)}px, 0) rotate(${ec.rot.toFixed(2)}deg)`,
+                }}
+              >
+                <CardFace kind={ec.kind} compact />
+              </div>
+            ))}
 
             {/* Subtle left-flick directional chevron */}
             <div className="throw-hint-arrow" aria-hidden="true">

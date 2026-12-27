@@ -853,6 +853,25 @@ body,
   touch-action: none;
 }
 
+.phone-card-top[data-idle='true'] {
+  animation: cardPromote 240ms var(--ease-out);
+}
+
+.phone-card-exiting {
+  z-index: 5;
+  pointer-events: none;
+  will-change: transform;
+}
+
+@keyframes cardPromote {
+  from {
+    transform: translate3d(0, 10px, 0) scale(0.93);
+  }
+  to {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
 .phone-card-top:active {
   cursor: grabbing;
 }
@@ -986,6 +1005,7 @@ body,
   max-width: 460px;
   margin: 0 auto;
   min-height: 100dvh;
+  overflow: hidden;
   padding: max(20px, env(safe-area-inset-top)) 22px max(22px, env(safe-area-inset-bottom));
 }
 

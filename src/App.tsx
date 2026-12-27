@@ -313,11 +313,11 @@ const Playground: React.FC<{ clean: boolean }> = ({ clean }) => {
         next.push({
           id: Date.now() + next.length,
           kind: spec.kind,
-          x: 1.04,
+          x: 1.12,
           y: Math.max(0.26, Math.min(0.74, ev.y)),
           vx: rawVx,
           vy: rawVy * 0.72,
-          rot: rawVy * 7 - 4,
+          rot: rawVy * 7 - 6,
           vRot: rawVy * 38 + (rawVx + 1.4) * 14,
           scale: 1.06 + Math.min(0.08, speed * 0.022),
           opacity: 1,
