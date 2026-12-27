@@ -168,6 +168,8 @@ const Playground: React.FC<{ clean: boolean }> = ({ clean }) => {
   const [orbit, setOrbit] = useState({ yaw: 0.45, pitch: 0.28, roll: 0, zoom: 1.0 });
   const [deck, setDeck] = useState({ angle: 0, velocity: 0 });
   const [thrownCards, setThrownCards] = useState<ActiveFlightCard[]>([]);
+  const thrownRef = useRef<ActiveFlightCard[]>([]);
+  const throwRafRef = useRef<number>(0);
 
   const [connState, setConnState] = useState<ConnectionState>('waiting');
   const [transport, setTransport] = useState<TransportKind>('none');
@@ -193,12 +195,9 @@ const Playground: React.FC<{ clean: boolean }> = ({ clean }) => {
 
   const room = useMemo(() => 'wp-' + Math.random().toString(36).slice(2, 6), []);
 
-  const latestCardId = thrownCards[thrownCards.length - 1]?.id ?? 0;
-
-  // Real 2D ballistic sliding physics + soft boundary cushion for thrown cards
-  useEffect(() => {
-    if (!latestCardId) return;
-    let raf = 0;
+  // Real 2D ballistic sliding physics + soft boundary cushion (synchronous ref loop -> true 120fps in React 19!)
+  const startThrowLoop = useCallback(() => {
+    if (throwRafRef.current) return;
     let lastT = performance.now();
     const step = (now: number) => {
       const dt = Math.min(0.032, Math.max(0.004, (now - lastT) / 1000));
@@ -207,59 +206,72 @@ const Playground: React.FC<{ clean: boolean }> = ({ clean }) => {
       const spinDrag = Math.exp(-4.4 * dt);
       let moving = false;
 
-      setThrownCards((prev) =>
-        prev.map((c) => {
-          const speed = Math.hypot(c.vx, c.vy);
-          const scaleDiff = 1.0 - c.scale;
-          if (speed < 0.015 && Math.abs(c.vRot) < 0.4 && Math.abs(scaleDiff) < 0.002) {
-            return c.vx === 0 && c.vy === 0 && c.vRot === 0 && c.scale === 1
-              ? c
-              : { ...c, vx: 0, vy: 0, vRot: 0, scale: 1 };
-          }
-          moving = true;
-          let x = c.x + c.vx * dt;
-          let y = c.y + c.vy * dt;
-          let vx = c.vx * drag;
-          let vy = c.vy * drag;
-          let rot = c.rot + c.vRot * dt;
-          let vRot = c.vRot * spinDrag;
+      const list = thrownRef.current;
+      for (let i = 0; i < list.length; i++) {
+        const c = list[i];
+        const speed = Math.hypot(c.vx, c.vy);
+        const scaleDiff = 1.0 - c.scale;
+        if (speed < 0.015 && Math.abs(c.vRot) < 0.4 && Math.abs(scaleDiff) < 0.002) {
+          c.vx = 0;
+          c.vy = 0;
+          c.vRot = 0;
+          c.scale = 1;
+          continue;
+        }
+        moving = true;
+        let x = c.x + c.vx * dt;
+        let y = c.y + c.vy * dt;
+        let vx = c.vx * drag;
+        let vy = c.vy * drag;
+        let rot = c.rot + c.vRot * dt;
+        let vRot = c.vRot * spinDrag;
 
-          // Soft cushion bounce off table edges — keeps every card 100% inside the desk!
-          if (x < 0.18 && vx < 0) {
-            x = 0.18;
-            vx = -vx * 0.34;
-            vRot += vy * 18;
-          } else if (x > 0.78 && vx > 0) {
-            x = 0.78;
-            vx = -vx * 0.34;
-          }
-          if (y < 0.25 && vy < 0) {
-            y = 0.25;
-            vy = -vy * 0.36;
-            vRot -= vx * 14;
-          } else if (y > 0.75 && vy > 0) {
-            y = 0.75;
-            vy = -vy * 0.36;
-            vRot += vx * 14;
-          }
+        if (x < 0.18 && vx < 0) {
+          x = 0.18;
+          vx = -vx * 0.34;
+          vRot += vy * 18;
+        } else if (x > 0.78 && vx > 0) {
+          x = 0.78;
+          vx = -vx * 0.34;
+        }
+        if (y < 0.25 && vy < 0) {
+          y = 0.25;
+          vy = -vy * 0.36;
+          vRot -= vx * 14;
+        } else if (y > 0.75 && vy > 0) {
+          y = 0.75;
+          vy = -vy * 0.36;
+          vRot += vx * 14;
+        }
 
-          return {
-            ...c,
-            x,
-            y,
-            vx,
-            vy,
-            rot,
-            vRot,
-            scale: c.scale + scaleDiff * Math.min(1, dt * 11),
-          };
-        })
-      );
-      if (moving) raf = requestAnimationFrame(step);
+        list[i] = {
+          ...c,
+          x,
+          y,
+          vx,
+          vy,
+          rot,
+          vRot,
+          scale: c.scale + scaleDiff * Math.min(1, dt * 11),
+        };
+      }
+
+      setThrownCards([...list]);
+      if (moving) {
+        throwRafRef.current = requestAnimationFrame(step);
+      } else {
+        throwRafRef.current = 0;
+      }
     };
-    raf = requestAnimationFrame(step);
-    return () => cancelAnimationFrame(raf);
-  }, [latestCardId]);
+    throwRafRef.current = requestAnimationFrame(step);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (throwRafRef.current) cancelAnimationFrame(throwRafRef.current);
+      throwRafRef.current = 0;
+    };
+  }, []);
 
   useEffect(() => {
     const pocket = createPocket({ room, mode: 'dial', detents: 24, haptics: true, audio: true });
@@ -297,24 +309,22 @@ const Playground: React.FC<{ clean: boolean }> = ({ clean }) => {
         const rawVy = ev.vy;
         const speed = Math.hypot(rawVx, rawVy);
         if (audioRef.current) playTactileClick('lock', 0.92 + Math.min(0.36, speed * 0.1));
-        setThrownCards((prev) => {
-          const next = prev.length >= 8 ? prev.slice(1) : prev;
-          return [
-            ...next,
-            {
-              id: Date.now() + next.length,
-              kind: spec.kind,
-              x: 1.04,
-              y: Math.max(0.26, Math.min(0.74, ev.y)),
-              vx: rawVx,
-              vy: rawVy * 0.72,
-              rot: rawVy * 7 - 4,
-              vRot: rawVy * 38 + (rawVx + 1.4) * 14,
-              scale: 1.06 + Math.min(0.08, speed * 0.022),
-              opacity: 1,
-            },
-          ];
+        const next = thrownRef.current.length >= 8 ? thrownRef.current.slice(1) : [...thrownRef.current];
+        next.push({
+          id: Date.now() + next.length,
+          kind: spec.kind,
+          x: 1.04,
+          y: Math.max(0.26, Math.min(0.74, ev.y)),
+          vx: rawVx,
+          vy: rawVy * 0.72,
+          rot: rawVy * 7 - 4,
+          vRot: rawVy * 38 + (rawVx + 1.4) * 14,
+          scale: 1.06 + Math.min(0.08, speed * 0.022),
+          opacity: 1,
         });
+        thrownRef.current = next;
+        setThrownCards([...next]);
+        startThrowLoop();
       }
     });
 
