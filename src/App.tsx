@@ -165,7 +165,7 @@ const Playground: React.FC<{ clean: boolean }> = ({ clean }) => {
 
   const [slideIndex, setSlideIndex] = useState(0);
   const [laser, setLaser] = useState({ x: 0.5, y: 0.5, active: false });
-  const [orbit, setOrbit] = useState({ yaw: 0.45, pitch: 0.28, zoom: 1.0 });
+  const [orbit, setOrbit] = useState({ yaw: 0.45, pitch: 0.28, roll: 0, zoom: 1.0 });
   const [deck, setDeck] = useState({ angle: 0, velocity: 0 });
   const [thrownCards, setThrownCards] = useState<ActiveFlightCard[]>([]);
 
@@ -248,6 +248,7 @@ const Playground: React.FC<{ clean: boolean }> = ({ clean }) => {
         setOrbit({
           yaw: 0.45 + (ev.x - 0.5) * 6.4,
           pitch: 0.28 + (ev.y - 0.5) * 3.1,
+          roll: 0,
           zoom: 1.0,
         });
       } else if (cur === 'throw' && ev.active) {
@@ -301,6 +302,17 @@ const Playground: React.FC<{ clean: boolean }> = ({ clean }) => {
       }
     });
 
+    const u6 = pocket.on('tilt', (ev) => {
+      if (demoRef.current === 'orbit' && ev.active) {
+        setOrbit({
+          yaw: 0.45 + ev.yaw,
+          pitch: 0.28 + ev.pitch,
+          roll: ev.roll,
+          zoom: 1.0,
+        });
+      }
+    });
+
     const isLocal = /^(localhost|127\.|192\.168\.|10\.|172\.)/.test(window.location.hostname);
     if (isLocal) {
       fetch('/__pocket/info')
@@ -319,6 +331,7 @@ const Playground: React.FC<{ clean: boolean }> = ({ clean }) => {
       u3();
       u4();
       u5();
+      u6();
       pocket.destroy();
       pocketRef.current = null;
     };
@@ -473,7 +486,7 @@ controller.sendTurn(ev)`;
               />
             )}
             {demo === 'orbit' && (
-              <Orbit3DDemo yaw={orbit.yaw} pitch={orbit.pitch} zoom={orbit.zoom} />
+              <Orbit3DDemo yaw={orbit.yaw} pitch={orbit.pitch} roll={orbit.roll} zoom={orbit.zoom} />
             )}
             {demo === 'turntable' && (
               <TurntableDemo angle={deck.angle} velocity={deck.velocity} />

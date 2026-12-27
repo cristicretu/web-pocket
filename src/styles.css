@@ -1127,7 +1127,14 @@ body,
   transform: scale(0.95);
 }
 
-/* 3D Trackball Sphere on Phone */
+/* 3D Trackball Sphere + Gyroscope on Phone */
+.orb-stage-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 24px;
+}
+
 .orb-pad {
   width: 212px;
   height: 212px;
@@ -1137,6 +1144,71 @@ body,
   box-shadow:
     0 2px 6px rgba(0, 0, 0, 0.06),
     0 18px 36px rgba(0, 0, 0, 0.1);
+}
+
+.gyro-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.gyro-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 38px;
+  padding: 0 16px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--ink);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  cursor: pointer;
+  transition: background 150ms ease, color 150ms ease, transform 130ms var(--ease-out);
+}
+
+.gyro-pill[data-active='true'] {
+  background: #111110;
+  border-color: #111110;
+  color: #ffffff;
+}
+
+.gyro-pill:active,
+.gyro-zero-btn:active {
+  transform: scale(0.96);
+}
+
+.gyro-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--ink-muted);
+}
+
+.gyro-dot[data-active='true'] {
+  background: var(--accent);
+}
+
+.gyro-zero-btn {
+  height: 38px;
+  padding: 0 14px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: #ffffff;
+  color: var(--ink-secondary);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: transform 130ms var(--ease-out);
+}
+
+.gyro-hint {
+  font-size: 12px;
+  color: var(--ink-muted);
 }
 
 .orb-pad:active {

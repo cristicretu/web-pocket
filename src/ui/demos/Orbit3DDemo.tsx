@@ -3,6 +3,7 @@ import React, { useEffect, useRef } from 'react';
 export interface Orbit3DDemoProps {
   yaw: number;   // radians
   pitch: number; // radians
+  roll?: number; // radians
   zoom: number;  // 0.7..1.4
 }
 
@@ -229,10 +230,11 @@ function mat4Mul(a: Float32Array, b: Float32Array): Float32Array {
 
 const GEO = buildSculptureGeometry();
 
-export const Orbit3DDemo: React.FC<Orbit3DDemoProps> = ({ yaw, pitch, zoom }) => {
+export const Orbit3DDemo: React.FC<Orbit3DDemoProps> = ({ yaw, pitch, roll = 0, zoom }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const stateRef = useRef({ yaw, pitch, zoom });
-  stateRef.current = { yaw, pitch, zoom };
+  const stateRef = useRef({ yaw, pitch, roll, zoom });
+  stateRef.current = { yaw, pitch, roll, zoom };
+  const smoothRef = useRef({ yaw, pitch, roll, zoom });
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -291,19 +293,37 @@ export const Orbit3DDemo: React.FC<Orbit3DDemoProps> = ({ yaw, pitch, zoom }) =>
       gl.viewport(0, 0, w, h);
       gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
 
-      const { yaw: yA, pitch: pA, zoom: zm } = stateRef.current;
-      const cy = Math.cos(yA), sy = Math.sin(yA);
-      const cp = Math.cos(pA), sp = Math.sin(pA);
+      const tgt = stateRef.current;
+      const sm = smoothRef.current;
+      sm.yaw += (tgt.yaw - sm.yaw) * 0.28;
+      sm.pitch += (tgt.pitch - sm.pitch) * 0.28;
+      sm.roll += (tgt.roll - sm.roll) * 0.28;
+      sm.zoom += (tgt.zoom - sm.zoom) * 0.24;
 
-      const r00 = cy,      r01 = 0,  r02 = sy;
-      const r10 = sp * sy, r11 = cp, r12 = -sp * cy;
-      const r20 = -cp * sy, r21 = sp, r22 = cp * cy;
+      const cy = Math.cos(sm.yaw), sy = Math.sin(sm.yaw);
+      const cp = Math.cos(sm.pitch), sp = Math.sin(sm.pitch);
+      const cr = Math.cos(sm.roll), sr = Math.sin(sm.roll);
+
+      // R = Rz(roll) * Rx(pitch) * Ry(yaw)
+      const a00 = cy,       a01 = 0,  a02 = sy;
+      const a10 = sp * sy,  a11 = cp, a12 = -sp * cy;
+      const a20 = -cp * sy, a21 = sp, a22 = cp * cy;
+
+      const r00 = cr * a00 - sr * a10;
+      const r01 = cr * a01 - sr * a11;
+      const r02 = cr * a02 - sr * a12;
+      const r10 = sr * a00 + cr * a10;
+      const r11 = sr * a01 + cr * a11;
+      const r12 = sr * a02 + cr * a12;
+      const r20 = a20;
+      const r21 = a21;
+      const r22 = a22;
 
       const mv = new Float32Array([
         r00, r10, r20, 0,
         r01, r11, r21, 0,
         r02, r12, r22, 0,
-        0,   0.04, -6.55 / zm, 1,
+        0,   0.04, -6.55 / sm.zoom, 1,
       ]);
       const proj = mat4Perspective((40 * Math.PI) / 180, w / h, 0.1, 30);
       const mvp = mat4Mul(proj, mv);

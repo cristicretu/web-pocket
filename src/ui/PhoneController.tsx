@@ -61,6 +61,10 @@ export const PhoneController: React.FC<PhoneControllerProps> = ({
   const [localOrbit, setLocalOrbit] = useState({ yaw: 0.45, pitch: 0.28 });
   const [localSlide, setLocalSlide] = useState(slideIndex);
   const [phoneConn, setPhoneConn] = useState<ConnectionState>('waiting');
+  const [gyroOn, setGyroOn] = useState(false);
+  const [gyroDenied, setGyroDenied] = useState(false);
+  const gyroZeroRef = useRef<{ alpha: number; beta: number; gamma: number } | null>(null);
+  const gyroSmoothRef = useRef({ yaw: 0, pitch: 0, roll: 0 });
   const [localThrow, setLocalThrow] = useState<PhoneThrowState>({
     topIndex: 0,
     dragX: 0,
@@ -133,6 +137,84 @@ export const PhoneController: React.FC<PhoneControllerProps> = ({
     onDemoChange?.(next);
     const idx = DEMO_ORDER.indexOf(next);
     if (idx >= 0) ctrlRef.current?.sendSync(idx);
+  };
+
+  // Real iOS / Android 3-axis gyroscope for 3D Orbit demo
+  useEffect(() => {
+    if (!standalone || demo !== 'orbit' || !gyroOn) return;
+    gyroZeroRef.current = null;
+
+    const onOrient = (e: DeviceOrientationEvent) => {
+      if (e.beta == null || e.gamma == null) return;
+      const alpha = e.alpha ?? 0;
+      const beta = e.beta;
+      const gamma = e.gamma;
+
+      if (!gyroZeroRef.current) {
+        gyroZeroRef.current = { alpha, beta, gamma };
+      }
+      const z = gyroZeroRef.current;
+      const dAlpha = wrapAngleDelta(z.alpha, alpha);
+      const dBeta = wrapAngleDelta(z.beta, beta);
+      const dGamma = wrapAngleDelta(z.gamma, gamma);
+
+      // Map natural wrist motion to smooth 3D sculpture orientation (radians)
+      const deg = Math.PI / 180;
+      const tYaw = (-dAlpha * 1.45 + dGamma * 1.35) * deg;
+      const tPitch = Math.max(-1.45, Math.min(1.45, dBeta * 1.35 * deg));
+      const tRoll = Math.max(-0.85, Math.min(0.85, -dGamma * 0.65 * deg));
+
+      const sm = gyroSmoothRef.current;
+      sm.yaw += (tYaw - sm.yaw) * 0.32;
+      sm.pitch += (tPitch - sm.pitch) * 0.32;
+      sm.roll += (tRoll - sm.roll) * 0.32;
+
+      setLocalOrbit({ yaw: 0.45 + sm.yaw, pitch: 0.28 + sm.pitch });
+      ctrlRef.current?.sendTilt({
+        pitch: sm.pitch,
+        roll: sm.roll,
+        yaw: sm.yaw,
+        active: true,
+        timestamp: performance.now(),
+      });
+    };
+
+    window.addEventListener('deviceorientation', onOrient, true);
+    return () => {
+      window.removeEventListener('deviceorientation', onOrient, true);
+    };
+  }, [standalone, demo, gyroOn]);
+
+  const toggleGyro = async () => {
+    if (gyroOn) {
+      setGyroOn(false);
+      ctrlRef.current?.sendTilt({ pitch: 0, roll: 0, yaw: 0, active: false, timestamp: performance.now() });
+      return;
+    }
+    setGyroDenied(false);
+    try {
+      const DOE = DeviceOrientationEvent as unknown as {
+        requestPermission?: () => Promise<'granted' | 'denied'>;
+      };
+      if (typeof DOE?.requestPermission === 'function') {
+        const res = await DOE.requestPermission();
+        if (res !== 'granted') {
+          setGyroDenied(true);
+          return;
+        }
+      }
+      gyroZeroRef.current = null;
+      gyroSmoothRef.current = { yaw: 0, pitch: 0, roll: 0 };
+      setGyroOn(true);
+      if (audio) playTactileClick('switch', 1.08);
+    } catch {
+      setGyroDenied(true);
+    }
+  };
+
+  const zeroGyro = () => {
+    gyroZeroRef.current = null;
+    if (audio) playTactileClick('detent', 1.04);
   };
 
   // Draw crisp rotating 3D ceramic trackball sphere inside iPhone during 3D Orbit demo
@@ -484,15 +566,42 @@ export const PhoneController: React.FC<PhoneControllerProps> = ({
         )}
 
         {demo === 'orbit' && (
-          <div
-            ref={orbRef}
-            className="orb-pad"
-            onPointerDown={(e) => onPadDown(e, orbRef.current, false)}
-            onPointerMove={(e) => onPadMove(e, orbRef.current, false)}
-            onPointerUp={(e) => onPadUp(e, true)}
-            onPointerCancel={(e) => onPadUp(e, true)}
-          >
-            <canvas ref={orbCanvasRef} className="orb-canvas" />
+          <div className="orb-stage-col">
+            <div
+              ref={orbRef}
+              className="orb-pad"
+              onPointerDown={(e) => {
+                if (gyroOn) setGyroOn(false);
+                onPadDown(e, orbRef.current, false);
+              }}
+              onPointerMove={(e) => onPadMove(e, orbRef.current, false)}
+              onPointerUp={(e) => onPadUp(e, true)}
+              onPointerCancel={(e) => onPadUp(e, true)}
+            >
+              <canvas ref={orbCanvasRef} className="orb-canvas" />
+            </div>
+
+            {standalone && (
+              <div className="gyro-controls">
+                <button
+                  type="button"
+                  className="gyro-pill"
+                  data-active={gyroOn}
+                  onClick={toggleGyro}
+                >
+                  <span className="gyro-dot" data-active={gyroOn} />
+                  <span>{gyroOn ? 'Gyro on' : 'Use gyro'}</span>
+                </button>
+                {gyroOn && (
+                  <button type="button" className="gyro-zero-btn" onClick={zeroGyro}>
+                    Zero
+                  </button>
+                )}
+              </div>
+            )}
+            {standalone && gyroDenied && (
+              <span className="gyro-hint">Allow Motion &amp; Orientation in Safari</span>
+            )}
           </div>
         )}
 
